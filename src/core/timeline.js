@@ -10,7 +10,7 @@
 //   3. EXIF `DateTime`（0x0132）—— 文件最后修改时刻（很多相机写的是同一刻，但不是快门）
 //   4. 文件自身的 lastModified —— 只能算"大概"
 //
-// 时区：EXIF 的 `OffsetTimeOriginal`（0x9010）是 ISO 6801 的 "+08:00"。
+// 时区：EXIF 的 OffsetTimeOriginal（0x9011）记录形如 "+08:00" 的偏移。
 // 有偏移就能换算成绝对时刻（exact = true）；没有就只能按**本机时区**理解墙钟时间
 // （exact = false）—— 这一点必须如实标出来，跨时区拍的一批图否则会排错。
 
@@ -20,10 +20,12 @@ const TAG = {
   original: 0x9003,
   digitized: 0x9004,
   modified: 0x0132,
-  offsetOriginal: 0x9010,
-  offsetDigitized: 0x9011,
-  offset: 0x9012,
+  offset: 0x9010,
+  offsetOriginal: 0x9011,
+  offsetDigitized: 0x9012,
+  subsec: 0x9290,
   subsecOriginal: 0x9291,
+  subsecDigitized: 0x9292,
 };
 
 export const SOURCE_LABEL = {
@@ -63,7 +65,7 @@ export function parseOffset(text) {
   if (!m) return null;
   const h = Number(m[2]);
   const mi = Number(m[3]);
-  if (h > 14 || mi > 59) return null;
+  if (h > 14 || mi > 59 || (h === 14 && mi !== 0)) return null;
   return (m[1] === "-" ? -1 : 1) * (h * 60 + mi);
 }
 
@@ -74,7 +76,7 @@ function fieldOf(fields, tag) {
 }
 
 function msFromParts(p, offsetMin, subsec) {
-  const frac = subsec && /^\d{1,3}$/.test(subsec) ? Number(subsec.padEnd(3, "0")) : 0;
+  const frac = subsec && /^\d+$/.test(subsec) ? Number(subsec.slice(0, 3).padEnd(3, "0")) : 0;
   if (offsetMin == null) {
     // 没有时区：按本机墙钟理解
     return new Date(p.y, p.mo - 1, p.d, p.h, p.mi, p.s, frac).getTime();
@@ -94,26 +96,27 @@ export function formatTime(ms) {
  * @returns {{ ms:number, source:string, exact:boolean, offset:number|null, text:string }|null}
  */
 export function captureFromBytes(buffer) {
-  const ab = buffer instanceof Uint8Array ? buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength) : buffer;
-  let fields;
   try {
-    fields = inspectImage(ab).fields;
+    return captureFromFields(inspectImage(buffer).fields);
   } catch {
     return null;
   }
+}
+
+export function captureFromFields(fields) {
   if (!fields || !fields.length) return null;
 
   const tries = [
-    ["original", TAG.original, TAG.offsetOriginal],
-    ["digitized", TAG.digitized, TAG.offsetDigitized],
-    ["modified", TAG.modified, TAG.offset],
+    ["original", TAG.original, TAG.offsetOriginal, TAG.subsecOriginal],
+    ["digitized", TAG.digitized, TAG.offsetDigitized, TAG.subsecDigitized],
+    ["modified", TAG.modified, TAG.offset, TAG.subsec],
   ];
-  for (const [source, tag, offTag] of tries) {
+  for (const [source, tag, offTag, fractionTag] of tries) {
     const text = fieldOf(fields, tag);
     const parts = parseExifTime(text);
     if (!parts) continue;
     const offset = parseOffset(fieldOf(fields, offTag));
-    const subsec = source === "original" ? fieldOf(fields, TAG.subsecOriginal) : null;
+    const subsec = fieldOf(fields, fractionTag);
     const ms = msFromParts(parts, offset, subsec);
     if (!Number.isFinite(ms)) continue;
     return { ms, source, exact: offset != null, offset, text: formatTime(ms) };
@@ -123,10 +126,10 @@ export function captureFromBytes(buffer) {
 
 /**
  * 一条记录：优先 EXIF，退回文件时间。
- * @param {{ name:string, buffer?:ArrayBuffer|Uint8Array, lastModified?:number, size?:number }} item
+ * @param {{ name:string, capture?:ReturnType<typeof captureFromFields>, buffer?:ArrayBuffer|Uint8Array, lastModified?:number, size?:number }} item
  */
 export function rowOf(item) {
-  const fromExif = item.buffer ? captureFromBytes(item.buffer) : null;
+  const fromExif = item.capture ?? (item.buffer ? captureFromBytes(item.buffer) : null);
   if (fromExif) {
     return { name: item.name, size: item.size ?? 0, ...fromExif };
   }

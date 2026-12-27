@@ -40,6 +40,12 @@ const TAG_NAMES = {
   0x9000: "Exif 版本",
   0x9003: "拍摄时间",
   0x9004: "数字化时间",
+  0x9010: "修改时区偏移",
+  0x9011: "拍摄时区偏移",
+  0x9012: "数字化时区偏移",
+  0x9290: "修改时间小数秒",
+  0x9291: "拍摄时间小数秒",
+  0x9292: "数字化时间小数秒",
   0x9201: "快门速度",
   0x9202: "光圈值",
   0x9204: "曝光补偿",
@@ -292,7 +298,7 @@ export function readExif(buffer) {
  * @param {ArrayBuffer} buffer
  */
 export function inspectImage(buffer) {
-  const bytes = new Uint8Array(buffer);
+  const bytes = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
   const { app1, info, isJpeg } = scanJpeg(bytes);
   const exifSeg = app1.filter((s) => s.isExif);
   return {

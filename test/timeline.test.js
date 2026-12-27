@@ -39,10 +39,11 @@ function concat(...parts) {
 
 /**
  * 造 APP1/Exif 段：IFD0 里放 0x0132（可选）+ Exif 子目录指针，子目录里放
- * 0x9003 / 0x9004 / 0x9010 / 0x9011 / 0x9291（都给就都写）。
+ * 每种时间使用各自的时区偏移和小数秒。
  * 全部按小端、ASCII 类型写 —— 跟真相机一致。
  */
-function buildExifApp1({ modified, original, digitized, offsetOriginal, offsetDigitized, subsecOriginal } = {}) {
+function buildExifApp1({ modified, original, digitized, offset, offsetOriginal, offsetDigitized,
+  subsec, subsecOriginal, subsecDigitized } = {}) {
   const items = [];
   const push = (tag, text) => {
     if (!text) return;
@@ -54,9 +55,12 @@ function buildExifApp1({ modified, original, digitized, offsetOriginal, offsetDi
   push(0x0132, modified);
   push(0x9003, original);
   push(0x9004, digitized);
-  push(0x9010, offsetOriginal);
-  push(0x9011, offsetDigitized);
+  push(0x9010, offset);
+  push(0x9011, offsetOriginal);
+  push(0x9012, offsetDigitized);
+  push(0x9290, subsec);
   push(0x9291, subsecOriginal);
+  push(0x9292, subsecDigitized);
 
   const ifd0Items = items.filter((it) => it.tag < 0x8000);
   const subItems = items.filter((it) => it.tag >= 0x8000);
@@ -145,17 +149,50 @@ test("parseExifTime 拒掉不存在的日期与越界的钟点", () => {
   assert.equal(parseExifTime("0000:00:00 00:00:00"), null, "相机没设时间时常写 0000");
 });
 
-test("parseOffset 认 +08:00 / -0530 / +8 三种写法", () => {
+test("parseOffset 识别带或不带冒号的时区偏移并拒绝越界值", () => {
   assert.equal(parseOffset("+08:00"), 480);
   assert.equal(parseOffset("-05:30"), -330);
   assert.equal(parseOffset("+0800"), 480);
   assert.equal(parseOffset("+00:00"), 0);
   assert.equal(parseOffset("Z"), null, "EXIF 不用 Z，别乱猜");
   assert.equal(parseOffset("+15:00"), null, "超过 ±14 小时不算");
+  assert.equal(parseOffset("-14:01"), null);
+  assert.equal(parseOffset("+14:00"), 840);
   assert.equal(parseOffset(""), null);
 });
 
 /* ---------------- 从字节读 ---------------- */
+
+test("EXIF 的拍摄、数字化和修改时间必须分别匹配自己的时区和小数秒", () => {
+  const stamp = "2025:01:01 01:02:03";
+  const options = {
+    original: stamp, digitized: stamp, modified: stamp,
+    offsetOriginal: "+08:00", offsetDigitized: "-04:00", offset: "+00:00",
+    subsecOriginal: "456789", subsecDigitized: "2", subsec: "01",
+  };
+  for (const [key, ms] of [
+    ["original", "2024-12-31T17:02:03.456Z"],
+    ["digitized", "2025-01-01T05:02:03.200Z"],
+    ["modified", "2025-01-01T01:02:03.010Z"],
+  ]) {
+    const got = captureFromBytes(jpegWith(options));
+    assert.equal(got.source, key);
+    assert.equal(got.ms, Date.parse(ms));
+    delete options[key];
+  }
+  assert.equal(captureFromBytes(jpegWith({ original: stamp, offset: "+08:00" })).exact, false);
+});
+
+test("跨时区排序以绝对时间为准，原始字节视图前后的无关数据不干扰解析", () => {
+  const a = jpegWith({ original: "2025:05:01 10:00:00", offsetOriginal: "+08:00" });
+  const b = jpegWith({ original: "2025:05:01 09:00:00", offsetOriginal: "-05:00" });
+  const combined = concat(a, b, a);
+  const { order, stats } = buildTimeline([
+    { name: "b", buffer: combined.subarray(a.length, a.length + b.length) }, { name: "a", buffer: a },
+  ]);
+  assert.deepEqual(order, [1, 0]);
+  assert.equal(stats.spanMs, 12 * 3600 * 1000);
+});
 
 test("captureFromBytes：有 0x9003 就优先用拍摄时间", () => {
   const bytes = jpegWith({ original: "2024:05:06 07:08:09", modified: "2024:06:01 00:00:00" });
