@@ -1,41 +1,27 @@
 // 导出前给用户看一眼"原图里带了什么元数据"——导出走 canvas 重编码，这些都会被丢掉。
 
 import { el } from "./dom.js";
-import { readExif } from "../core/exif.js";
-
-const ORIENT_LABEL = {
-  1: "正常",
-  2: "水平镜像",
-  3: "旋转 180°",
-  4: "垂直镜像",
-  5: "顺时针 90° + 镜像",
-  6: "顺时针 90°",
-  7: "逆时针 90° + 镜像",
-  8: "逆时针 90°",
-};
+import { inspectFile, ORIENTATION } from "../core/exif.js";
 
 export function createExifPanel() {
   const body = el("div.exif-body");
   const node = el("div.exif", {}, body);
 
-  let seq = 0;
+  let active = null;
   async function show(file) {
-    const token = ++seq;
+    clear();
+    active = new AbortController();
+    const { signal } = active;
     node.hidden = false;
     body.replaceChildren(el("div.hint", { text: "读取中…" }));
 
-    if (!/jpe?g$/i.test(file.name) && file.type !== "image/jpeg") {
-      node.hidden = true;
-      return;
-    }
-
     let info = null;
     try {
-      info = readExif(await file.arrayBuffer());
+      info = (await inspectFile(file, signal)).summary;
     } catch {
       info = null;
     }
-    if (token !== seq) return;
+    if (signal.aborted) return;
     if (!info) {
       node.hidden = true;
       return;
@@ -45,10 +31,11 @@ export function createExifPanel() {
     if (info.make || info.model) {
       rows.push(["相机", [info.make, info.model].filter(Boolean).join(" ")]);
     }
-    if (info.dateTime) rows.push(["拍摄时间", info.dateTime.replace(/^(\d{4}):(\d{2}):(\d{2})/, "$1-$2-$3")]);
+    if (info.original) rows.push(["拍摄时间", info.original.replace(/^(\d{4}):(\d{2}):(\d{2})/, "$1-$2-$3")]);
+    else if (info.dateTime) rows.push(["修改时间", info.dateTime.replace(/^(\d{4}):(\d{2}):(\d{2})/, "$1-$2-$3")]);
     if (info.software) rows.push(["软件", info.software]);
     if (info.orientation && info.orientation !== 1) {
-      rows.push(["方向标记", ORIENT_LABEL[info.orientation] ?? `#${info.orientation}`]);
+      rows.push(["方向标记", ORIENTATION[info.orientation] ?? `#${info.orientation}`]);
     }
 
     const list = el("div.exif-rows");
@@ -65,7 +52,8 @@ export function createExifPanel() {
   }
 
   function clear() {
-    seq++;
+    active?.abort();
+    active = null;
     node.hidden = true;
     body.replaceChildren();
   }

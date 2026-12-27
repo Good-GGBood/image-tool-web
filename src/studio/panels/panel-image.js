@@ -116,6 +116,7 @@ export function cropPanel(ws) {
           group("尺寸", sizeInfo, exportBtn),
         ],
         dispose() {
+          exif.clear();
           offCrop();
           offLoad();
           offSelect();
@@ -216,6 +217,7 @@ export function redactPanel(ws) {
           group("尺寸", info, exportBtn),
         ],
         dispose() {
+          exif.clear();
           offRegions();
           offLoad();
           offSelect();
@@ -339,6 +341,7 @@ export function watermarkPanel(ws) {
           group("尺寸", info, exportBtn),
         ],
         dispose() {
+          exif.clear();
           offLoad();
           offSelect();
         },
@@ -456,6 +459,7 @@ export function adjustPanel(ws) {
           group("尺寸", info, hint("调色夹在打码之后、水印之前 —— 遮掉的地方跟着一起调，水印不受影响。"), exportBtn),
         ],
         dispose() {
+          exif.clear();
           offLoad();
           offSelect();
         },

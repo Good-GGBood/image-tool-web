@@ -2,7 +2,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readExif, stripExif, scanJpeg } from "../src/core/exif.js";
+import { inspectFile, inspectImage, readExif, stripExif, scanJpeg } from "../src/core/exif.js";
 
 /** 拼一张最小 JPEG：SOI + 可选 APP1/Exif + 一个假 SOS 段 */
 function fakeJpeg({ make, model, dateTime, gps }) {
@@ -115,4 +115,69 @@ test("scanJpeg 在 SOS 前停止扫描", () => {
   const { app1, isJpeg } = scanJpeg(fakeJpeg({ make: "Sony" }));
   assert.equal(isJpeg, true);
   assert.equal(app1.filter((s) => s.isExif).length, 1);
+});
+
+test("文件头分段读取，能跨过大 ICC、标记填充和多个 EXIF，不读取整张照片", async () => {
+  const soi = Uint8Array.of(0xff, 0xd8);
+  const icc = new Uint8Array(62002);
+  icc.set([0xff, 0xe2, 0xf2, 0x30]);
+  const xmp = Uint8Array.of(0xff, 0xe1, 0, 6, 88, 77, 80, 0);
+  const fill = Uint8Array.of(0xff, 0xff);
+  const fake = fakeJpeg({ make: "Camera" });
+  const first = fake.subarray(2, -7);
+  const gps = fakeJpeg({ gps: true }).subarray(2, -7);
+  const rest = fake.subarray(-7);
+  const payload = new Uint8Array(2 * 1024 * 1024);
+  const file = new Blob([soi, icc, fill, first, xmp, gps, rest, payload], { type: "image/jpeg" });
+  let bytesRead = 0;
+  const view = {
+    size: file.size, type: file.type,
+    slice(a, b) { bytesRead += b - a; return file.slice(a, b); },
+  };
+  const result = await inspectFile(view);
+  assert.equal(result.app1Count, 2);
+  assert.equal(result.hasGps, true);
+  assert.equal(result.summary.make, "Camera");
+  assert.ok(bytesRead <= 16384, "只需要两个 8 KiB 窗口");
+  const original = await file.arrayBuffer();
+  assert.deepEqual(inspectImage(original).fields, result.fields);
+  const clean = result.withoutExif();
+  const expected = new Blob([soi, icc, fill, xmp, rest, payload]);
+  assert.equal(clean.type, file.type);
+  assert.deepEqual(await clean.arrayBuffer(), await expected.arrayBuffer());
+  assert.deepEqual(stripExif(original).bytes, new Uint8Array(await clean.arrayBuffer()));
+});
+
+test("EXIF 内容跨过读取窗口时，仍能读到段尾数据", async () => {
+  const make = "A".repeat(32768);
+  const file = new Blob([fakeJpeg({ make, model: "Camera Model" })]);
+  assert.equal((await inspectFile(file)).summary.model, "Camera Model");
+});
+
+test("切图时取消已有的读取，不再继续读取下一段", async () => {
+  const controller = new AbortController();
+  const file = new Blob([fakeJpeg({ make: "A".repeat(32768) })]);
+  let count = 0;
+  const pending = inspectFile({
+    size: file.size,
+    slice(a, b) { count++; return file.slice(a, b); },
+  }, controller.signal);
+  controller.abort();
+  await assert.rejects(pending, { name: "AbortError" });
+  assert.equal(count, 1);
+});
+
+test("不完整的 APP1、非 JPEG 和图像数据中的假标签不会触发误删", async () => {
+  for (const bytes of [
+    fakeJpeg({ make: "Camera" }).slice(0, -10),
+    Uint8Array.of(0xff, 0xd8, 0xff, 0xe1, 0, 1, 0xff, 0xd9),
+    Uint8Array.of(0x89, 0x50, ...fakeJpeg({ gps: true }).subarray(2)),
+    Uint8Array.of(0xff, 0xd8, 0xff, 0xda, 0, 2, ...fakeJpeg({ gps: true })),
+    Uint8Array.of(0xff, 0xd8, 0xff, 0xd9, ...fakeJpeg({ gps: true }).subarray(2)),
+  ]) {
+    const info = await inspectFile(new Blob([bytes]));
+    assert.equal(info.app1Count, 0);
+    assert.equal(stripExif(bytes).removed, 0);
+    assert.deepEqual(new Uint8Array(await info.withoutExif().arrayBuffer()), bytes);
+  }
 });

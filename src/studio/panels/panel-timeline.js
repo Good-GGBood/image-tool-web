@@ -6,7 +6,8 @@
 //
 // 它只改列表顺序，不动像素、不进撤销栈（见 workspace.js 的 reorderDocs）。
 
-import { SOURCE_LABEL, buildTimeline, formatGap, orderFor } from "../../core/timeline.js";
+import { inspectFile } from "../../core/exif.js";
+import { SOURCE_LABEL, buildTimeline, captureFromFields, formatGap, orderFor } from "../../core/timeline.js";
 import { el } from "../../ui/dom.js";
 import { ghostBtn, group, hint, primaryBtn, statRow } from "../controls.js";
 
@@ -15,13 +16,13 @@ const LIST_MAX = 12;
 export function timelinePanel(ws) {
   return {
     title: "时间线排序",
-    desc: "读每张图的拍摄时间（EXIF），按时间把底部列表重排 —— 联系表、动图、拼接都按这个顺序走。",
+    desc: "按拍摄时间排列图片。联系表、动图和拼接会沿用新顺序。时间按本机时区显示。",
     build() {
       const stats = el("div.stats");
       const list = el("div.stats");
       const note = el("div.hint");
       const cache = new WeakMap();
-      let alive = true;
+      let active = null;
       let rows = [];
 
       const msg = (text) => {
@@ -31,9 +32,14 @@ export function timelinePanel(ws) {
       };
 
       async function read() {
-        const docs = ws.docs;
+        active?.abort();
+        active = new AbortController();
+        const { signal } = active;
+        const docs = ws.docs.slice();
+        rows = [];
+        ascBtn.disabled = descBtn.disabled = true;
+        againBtn.disabled = !docs.length;
         if (!docs.length) {
-          rows = [];
           msg("左边还没有图。拖几张进来，或者先把相机里的照片导进来。");
           return;
         }
@@ -43,24 +49,29 @@ export function timelinePanel(ws) {
           let row = cache.get(doc);
           if (!row) {
             const file = doc.file;
-            let buffer = null;
+            let capture = null;
             try {
-              buffer = await file.arrayBuffer();
+              const info = await inspectFile(file, signal);
+              if (signal.aborted) return;
+              capture = captureFromFields(info.fields);
             } catch {
-              buffer = null;
+              if (signal.aborted) return;
             }
-            row = { name: file?.name || doc.name || "未命名", buffer, lastModified: file?.lastModified, size: file?.size };
+            // 只缓存排序用的小对象，避免把整批原文件再留一份在 JS 堆中。
+            row = { name: file?.name || doc.name || "未命名", capture, lastModified: file?.lastModified, size: file?.size };
             cache.set(doc, row);
           }
           items.push(row);
         }
-        if (!alive) return;
+        if (signal.aborted) return;
+        ascBtn.disabled = descBtn.disabled = docs.length < 2;
         const { rows: built, stats: s } = buildTimeline(items);
         rows = built;
         stats.replaceChildren(
           statRow("张数", `${s.count} 张`),
-          statRow("有拍摄时间", `${s.timed} 张${s.timed < s.count ? `（${s.count - s.timed} 张退回文件时间）` : ""}`),
-          statRow("带时区", s.exact ? `${s.exact} 张` : "都没有（按本机时间读）"),
+          statRow("含 EXIF 时间", `${s.fromExif} 张`),
+          statRow("采用文件时间", `${s.timed - s.fromExif} 张`),
+          statRow("带时区", `${s.exact} 张`),
           statRow("时间跨度", s.spanMs ? formatGap(s.spanMs) : "—"),
           statRow("最大间隔", s.biggest ? `${formatGap(s.biggest.ms)}（第 ${s.biggest.at} 与第 ${s.biggest.at + 1} 张之间）` : "—"),
           statRow("同一秒", s.sameSecond ? `${s.sameSecond} 处` : "没有"),
@@ -92,7 +103,6 @@ export function timelinePanel(ws) {
         ws.toast(changed ? (desc ? "已按时间倒序排好" : "已按时间正序排好") : "顺序已经是对的", {
           type: changed ? "ok" : "info",
         });
-        if (changed) void read();
       }
 
       const ascBtn = primaryBtn("按时间正序", () => apply(false));
@@ -102,6 +112,7 @@ export function timelinePanel(ws) {
         void read();
       });
 
+      ascBtn.dataset.ownState = "1";
       const offLoad = ws.on("load", () => void read());
       const offDocs = ws.on("docs", () => void read());
 
@@ -109,13 +120,13 @@ export function timelinePanel(ws) {
 
       return {
         nodes: [
-          group("来源", hint("EXIF 拍摄时间优先；没有就退到数字化时间、修改时间，最后退到文件时间。")),
+          group("来源", hint("按拍摄、数字化、修改和文件时间的顺序取值。EXIF 缺少时区时按本机时区解释。")),
           group("读数", stats),
           group("顺序", list, note),
           group("重排", ascBtn, descBtn, againBtn, hint("只改列表顺序，不动像素、不进撤销栈；当前选中的那张跟着走。")),
         ],
         dispose() {
-          alive = false;
+          active?.abort();
           offLoad();
           offDocs();
         },

@@ -163,6 +163,7 @@ export function stampPanel(ws) {
           group("尺寸", info, exportBtn),
         ],
         dispose() {
+          exif.clear();
           picker.cancel();
           offLoad();
           offSelect();

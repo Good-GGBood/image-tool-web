@@ -42,6 +42,7 @@ npm run check:export -- 5261
 npm run check:offline -- 5261
 npm run check:codec -- 5261
 npm run check:layout -- 5261
+npm run check:metadata -- 5261
 npm run check:import -- 5261
 npm run sweep -- 5261
 npm run memcheck -- 5261 --rounds 4
@@ -54,6 +55,7 @@ npm run memcheck -- 5261 --rounds 4
 - `check:storage` 在隔离的浏览器环境验证 IndexedDB 存档、刷新恢复、暂停、删除和损坏数据恢复。
 - `check:codec` 核对实际 GIF、PNG、APNG、JPEG 下载像素及动画参数，并检查后台线程的释放、取消和兼容回退。
 - `check:layout` 用合成图验证 PDF 页面和图像尺寸、JPEG 数据长度、混排顺序、联系表换页、装订输出、单像素宽长图缩放、极小图切片和透明拼接。
+- `check:metadata` 生成带时区和大注释段的 JPEG，检验时间线重排、切图和分段读取，并逐字节核对移除 EXIF 的实际下载。
 - `check:import` 用延时解码检查连续导入、取消、清空和关闭面板后的位图释放，也覆盖拖动、键盘重排和窄屏排序。
 - `check:export` 使用合成图，读取实际下载的 JPG、PNG 和 GIF，检查格式和目标体积提示。脚本会记录生成测试图时的编码次数，核对下载能否复用估算。还会延迟编码返回，检查单图连点、取消、切图、切换工具和进度提示复位。
 - `check:offline` 校验本次生产构建的缓存完整性和路径隔离，清除测试上下文的 HTTP 缓存后断网加载示例并用 mozjpeg 导出。子目录部署时在端口后追加路径，如 `npm run check:offline -- 5261 /image-tool-web/`。

@@ -573,7 +573,7 @@ function searchEntries(tabs) {
 // 多图合成和原文件处理有意绕过单图编辑管线。避免把带框的预览当作这些工具的下载结果。
 const ORIGINAL_INPUT = new Set([
   "stitch", "split", "batch", "applyall", "topdf", "anim", "apng", "apngsplit", "gifsplit",
-  "contactsheet", "panorama", "longshot", "sprite", "imposition", "metastrip", "metawrite", "datauri",
+  "contactsheet", "panorama", "longshot", "sprite", "imposition", "info", "metastrip", "metawrite", "datauri",
 ]);
 
 function boot() {

@@ -226,61 +226,89 @@ function readTiff(view, start, end) {
   return out;
 }
 
-/** 遍历 JPEG 段，找 APP1/Exif，返回 {app1, info, isJpeg} */
-export function scanJpeg(bytes) {
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const app1 = [];
-  let exifStart = -1;
-  let exifEnd = -1;
-
+/**
+ * 内存字节和本地 File 共用同一个 JPEG 段遍历器。
+ * 每次只请求 [start, end) 片段，跳过其他段的载荷，遇到图像数据 SOS 即停止。
+ */
+function* jpegHeader(size) {
+  const scan = { app1: [], info: null, isJpeg: false };
+  if (size < 2) return scan;
+  const magic = yield [0, 2];
+  if (magic[0] !== 0xff || magic[1] !== 0xd8) return scan;
+  scan.isJpeg = true;
   let p = 2;
-  while (p + 4 <= bytes.length) {
-    if (bytes[p] !== 0xff) break;
-    const marker = bytes[p + 1];
-    if (marker === 0xd8 || marker === 0xd9 || (marker >= 0xd0 && marker <= 0xd7)) {
-      p += 2;
-      continue;
-    }
-    if (marker === 0xda) break; // SOS，后面是图像数据
-    const len = view.getUint16(p + 2);
-    if (len < 2) break;
-    const segStart = p;
-    const segEnd = p + 2 + len;
+  while (p + 2 <= size) {
+    const header = yield [p, Math.min(p + 4, size)];
+    if (header[0] !== 0xff) break;
+    const marker = header[1];
+    if (marker === 0xff) { p++; continue; } // 标记间可以有填充字节
+    if (marker === 0xda || marker === 0xd9 || marker === 0) break;
+    if (marker === 1 || (marker >= 0xd0 && marker <= 0xd8)) { p += 2; continue; }
+    if (header.length < 4) break;
+    const length = header[2] * 256 + header[3];
+    const end = p + 2 + length;
+    if (length < 2 || end > size) break;
 
     if (marker === 0xe1) {
-      const isExif =
-        bytes[segStart + 4] === 0x45 && // E
-        bytes[segStart + 5] === 0x78 && // x
-        bytes[segStart + 6] === 0x69 && // i
-        bytes[segStart + 7] === 0x66; //  f
-      app1.push({ start: segStart, end: segEnd, isExif });
-      if (isExif) {
-        exifStart = segStart + 10;
-        exifEnd = segEnd;
+      const signature = length >= 8 ? yield [p + 4, p + 10] : [];
+      const isExif = signature[0] === 0x45 && signature[1] === 0x78 &&
+        signature[2] === 0x69 && signature[3] === 0x66 && !signature[4] && !signature[5];
+      scan.app1.push({ start: p, end, isExif });
+      if (isExif && length >= 16) {
+        const bytes = yield [p + 10, end];
+        const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+        const marker = view.getUint16(0);
+        if ((marker === 0x4949 || marker === 0x4d4d) && view.getUint16(2, marker === 0x4949) === 42) {
+          const info = readTiff(view, 0, bytes.byteLength);
+          // 某些编辑器会留下多段 EXIF。保留第一份字段，定位提示覆盖所有段。
+          if (!scan.info) scan.info = info;
+          else scan.info.hasGps ||= info.hasGps;
+        }
       }
     }
-    p = segEnd;
+    p = end;
   }
-
-  let info = null;
-  if (exifStart > 0 && exifEnd > exifStart) {
-    try {
-      info = readTiff(view, exifStart, exifEnd);
-    } catch {
-      info = null;
-    }
-  }
-  return { app1, info, isJpeg: bytes[0] === 0xff && bytes[1] === 0xd8 };
+  return scan;
 }
 
-/**
- * 读取 EXIF 概览。非 JPEG 返回 null。
- * @param {ArrayBuffer} buffer
- */
-export function readExif(buffer) {
-  const bytes = new Uint8Array(buffer);
-  const { info, isJpeg } = scanJpeg(bytes);
-  if (!isJpeg) return null;
+export function scanJpeg(bytes) {
+  const scanner = jpegHeader(bytes.byteLength);
+  let step = scanner.next();
+  while (!step.done) step = scanner.next(bytes.subarray(...step.value));
+  return step.value;
+}
+
+/** 以 8 KiB 窗口向前读取，单段 EXIF 最多约 64 KiB。切图后不再发起新的读取。 */
+export async function inspectFile(file, signal) {
+  const scanner = jpegHeader(file.size);
+  let step = scanner.next();
+  let base = 0;
+  let window = new Uint8Array();
+  signal?.throwIfAborted();
+  while (!step.done) {
+    const [start, end] = step.value;
+    if (end > base + window.byteLength) {
+      base = start;
+      const limit = Math.min(file.size, Math.max(end, base + 8192));
+      window = new Uint8Array(await file.slice(base, limit).arrayBuffer());
+      signal?.throwIfAborted();
+      if (window.byteLength < end - base) throw new Error("未能读完 JPEG 文件头");
+    }
+    step = scanner.next(window.subarray(start - base, end - base));
+  }
+  const scan = step.value;
+  return {
+    ...describe(scan),
+    summary: summary(scan.info),
+    // 按原文件区间拼接，保留其他 APP1 段（如 XMP）和图像数据。
+    withoutExif() {
+      const { parts } = keepRanges(file.size, scan.app1, (a, b) => file.slice(a, b));
+      return new Blob(parts, { type: file.type || "image/jpeg" });
+    },
+  };
+}
+
+function summary(info) {
   if (!info) return null;
   return {
     orientation: info.orientation ?? 1,
@@ -288,22 +316,24 @@ export function readExif(buffer) {
     make: info.tags?.make ?? null,
     model: info.tags?.model ?? null,
     dateTime: info.tags?.dateTime ?? null,
+    original: info.fields.find(field => field.tag === 0x9003)?.value ?? null,
     software: info.tags?.software ?? null,
   };
 }
 
-/**
- * 信息页用：完整字段表 + APP1 段字节数。
- * 非 JPEG 也返回对象（isJpeg=false），便于页面统一处理。
- * @param {ArrayBuffer} buffer
- */
-export function inspectImage(buffer) {
-  const bytes = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
-  const { app1, info, isJpeg } = scanJpeg(bytes);
-  const exifSeg = app1.filter((s) => s.isExif);
+export function readExif(buffer) {
+  return summary(scanJpeg(asBytes(buffer)).info);
+}
+
+function asBytes(buffer) {
+  return buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
+}
+
+function describe({ app1, info, isJpeg }) {
+  const exifSeg = app1.filter(s => s.isExif);
   return {
     isJpeg,
-    hasExif: exifSeg.length > 0 && !!info,
+    hasExif: !!info,
     hasGps: !!info?.hasGps,
     hasExifSub: !!info?.hasExifSub,
     orientation: info?.orientation ?? 1,
@@ -313,26 +343,35 @@ export function inspectImage(buffer) {
   };
 }
 
-/**
- * 剥离所有 APP1/Exif 段，返回新的 JPEG bytes（不是 JPEG 则原样返回）。
- * 注意：只处理元数据，不动像素。
- * @param {ArrayBuffer} buffer
- * @returns {{bytes: Uint8Array, removed: number}}
- */
-export function stripExif(buffer) {
-  const bytes = new Uint8Array(buffer);
-  const { app1, isJpeg } = scanJpeg(bytes);
-  if (!isJpeg) return { bytes, removed: 0 };
+export function inspectImage(buffer) {
+  return describe(scanJpeg(asBytes(buffer)));
+}
 
-  const targets = app1.filter((s) => s.isExif);
-  if (!targets.length) return { bytes, removed: 0 };
-
-  const skip = new Set();
-  for (const t of targets) {
-    for (let i = t.start; i < t.end; i++) skip.add(i);
+function keepRanges(size, segments, slice) {
+  let cursor = 0;
+  let removed = 0;
+  const parts = [];
+  for (const { start, end, isExif } of segments) {
+    if (!isExif) continue;
+    if (start > cursor) parts.push(slice(cursor, start));
+    removed += end - start;
+    cursor = end;
   }
-  const out = new Uint8Array(bytes.length - skip.size);
-  let w = 0;
-  for (let i = 0; i < bytes.length; i++) if (!skip.has(i)) out[w++] = bytes[i];
-  return { bytes: out.subarray(0, w), removed: targets.reduce((n, t) => n + (t.end - t.start), 0) };
+  if (cursor < size) parts.push(slice(cursor, size));
+  return { parts, removed };
+}
+
+/** 只移除 JPEG 头中完整的 APP1/Exif 段。其他数据按原顺序复制。 */
+export function stripExif(buffer) {
+  const bytes = asBytes(buffer);
+  const { app1 } = scanJpeg(bytes);
+  const { parts, removed } = keepRanges(bytes.length, app1, (a, b) => bytes.subarray(a, b));
+  if (!removed) return { bytes, removed };
+  const out = new Uint8Array(bytes.length - removed);
+  let offset = 0;
+  for (const part of parts) {
+    out.set(part, offset);
+    offset += part.length;
+  }
+  return { bytes: out, removed };
 }

@@ -3,21 +3,9 @@
 
 import { el } from "../../ui/dom.js";
 import { formatBytes, stripExt, baseName } from "../../core/format.js";
-import { inspectImage, stripExif } from "../../core/exif.js";
+import { inspectFile, ORIENTATION } from "../../core/exif.js";
 import { download } from "../workspace.js";
 import { group, primaryBtn, hint } from "../controls.js";
-
-const ORIENT = {
-  1: "正常",
-  2: "水平镜像",
-  3: "旋转 180°",
-  4: "垂直镜像",
-  5: "顺时针 90° + 镜像",
-  6: "顺时针 90°",
-  7: "逆时针 90° + 镜像",
-  8: "逆时针 90°",
-};
-const orientationName = (n) => ORIENT[n] ?? "未知";
 
 /** "31, 13, 4321/100" → 31.2237（度分秒拆成十进制度，好认得多） */
 function dms(value) {
@@ -44,17 +32,17 @@ function gpsText(info) {
 export function infoPanel(ws) {
   return {
     title: "信息",
-    desc: "这张图到底是什么：真实尺寸、体积、完整 EXIF、有没有带定位。",
+    desc: "查看原文件尺寸、体积和 JPEG 的 EXIF 字段，可单独移除 EXIF。",
     build() {
       const basic = el("div.stats");
       const exifBody = el("div", {});
-      const stripBtn = primaryBtn("剥掉元数据并下载", () => doStrip());
+      const stripBtn = primaryBtn("移除 EXIF 并下载", () => doStrip());
       // 这个按钮的可用性由「有没有 EXIF」决定，不是「有没有图」——工作台的统一守卫别碰它
       stripBtn.dataset.ownState = "1";
       stripBtn.disabled = true;
-      const stripNote = hint("只删 JPEG 的 APP1 段，不重新编码 —— 画质一个像素都不变。");
+      const stripNote = hint("");
 
-      const EXIF_EMPTY = "选一张图，这里会列出它带的全部 EXIF 字段。";
+      const EXIF_EMPTY = "选择 JPEG 图片后可查看 EXIF 字段。";
 
       function row(label, value) {
         return el("div.stat", {}, el("span", { text: label }), el("b", { text: value }));
@@ -64,17 +52,17 @@ export function infoPanel(ws) {
         exifBody.replaceChildren();
 
         if (!info.isJpeg) {
-          exifBody.append(el("div.hint", { text: "只有 JPEG 会带 EXIF APP1 段。" }));
+          exifBody.append(el("div.hint", { text: "本工具只检查 JPEG 文件头。其他格式也可能带有元数据。" }));
           return;
         }
         if (!info.hasExif) {
-          exifBody.append(el("div.hint", { text: "这张 JPEG 没有 EXIF 段 —— 拍摄设备、时间、定位一概没有。" }));
+          exifBody.append(el("div.hint", { text: info.app1Count ? "检测到 EXIF 段，无法解析其中的字段。" : "在 JPEG 文件头中未检测到 EXIF 段。" }));
           return;
         }
 
         exifBody.append(
           el("div.exif-flags", {},
-            el("span.exif-flag", { text: info.hasGps ? "含 GPS 定位" : "无定位", "data-kind": info.hasGps ? "warn" : "ok" }),
+            el("span.exif-flag", { text: info.hasGps ? "含 GPS 字段" : "未发现 EXIF GPS 字段", "data-kind": info.hasGps ? "warn" : "ok" }),
             el("span.exif-flag", { text: `${info.fields.length} 个字段`, "data-kind": "plain" }),
             el("span.exif-flag", { text: formatBytes(info.app1Bytes), "data-kind": "plain" }),
           ),
@@ -93,22 +81,28 @@ export function infoPanel(ws) {
         }
         exifBody.append(rows);
 
+        if (info.app1Count > 1) {
+          exifBody.append(hint("检测到多段 EXIF，只列出第一段可解析的字段，GPS 提示会检查每一段。"));
+        }
         if (info.hasGps) {
-          exifBody.append(el("div.hint.exif-warn", { text: "这张图带定位。发到网上之前，先用下面的按钮剥一遍。" }));
+          exifBody.append(el("div.hint.exif-warn", { text: "EXIF 中含有 GPS 信息。公开分享前请检查定位和其他元数据。" }));
         }
       }
 
-      // 每张图的 EXIF 要重新读一遍字节 —— 只在换图时做，别放在预览回调里
-      let buffer = null;
-      let info = null;
+      let active = null;
+      let inspected = null;
 
       async function inspect(doc) {
-        buffer = null;
-        info = null;
+        active?.abort();
+        active = new AbortController();
+        const { signal } = active;
+        inspected = null;
+        stripBtn.disabled = true;
+        stripNote.textContent = "";
+        exifBody.replaceChildren(hint("正在读取文件头…"));
         if (!doc) {
           basic.replaceChildren(row("提示", "先选一张图片"));
-          exifBody.replaceChildren(el("div.hint", { text: EXIF_EMPTY }));
-          stripBtn.disabled = true;
+          exifBody.replaceChildren(hint(EXIF_EMPTY));
           return;
         }
         basic.replaceChildren(
@@ -118,33 +112,33 @@ export function infoPanel(ws) {
           row("体积", formatBytes(doc.file.size)),
         );
 
+        let info;
         try {
-          buffer = await doc.file.arrayBuffer();
-          info = inspectImage(buffer);
+          info = await inspectFile(doc.file, signal);
         } catch (err) {
-          exifBody.replaceChildren(el("div.hint", { text: `读不出元数据：${err.message || err}` }));
-          stripBtn.disabled = true;
+          if (!signal.aborted) exifBody.replaceChildren(hint("无法读取元数据，" + (err.message || err)));
           return;
         }
-
-        basic.append(row("方向", info.hasExif ? `${info.orientation}（${orientationName(info.orientation)}）` : "—"));
+        if (signal.aborted || doc !== ws.doc) return;
+        inspected = { doc, info };
+        basic.append(row("方向", info.hasExif ? `${info.orientation}（${ORIENTATION[info.orientation] ?? "未知"}）` : "—"));
         renderExif(info);
-
-        stripBtn.disabled = !(info.isJpeg && info.hasExif);
-        stripNote.textContent = !info.isJpeg
-          ? "这个格式不带 EXIF APP1 段，没什么可剥的。"
-          : info.hasExif
-            ? `将删掉 ${info.app1Count} 段 APP1，共 ${formatBytes(info.app1Bytes)}；重新编码会掉画质，这条路不会。`
-            : "这张 JPEG 里没有 EXIF 段，原文件就是干净的。";
+        stripBtn.disabled = info.app1Count === 0;
+        if (info.isJpeg) {
+          const note = info.app1Count
+            ? `将移除 ${info.app1Count} 段 EXIF，共 ${formatBytes(info.app1Bytes)}。不重新编码，原始像素及 XMP 等其他数据保留。`
+            : "没有可移除的 EXIF 段。XMP 等其他元数据仍可能包含定位。";
+          stripNote.textContent = note + (info.orientation !== 1
+            ? " 移除方向标记可能改变图片的显示方向。若要保留当前方向，请用「转换」重新编码。" : "");
+        }
       }
 
       function doStrip() {
         const doc = ws.doc;
-        if (!doc || !buffer) { ws.toast("先选一张图片", { type: "error" }); return; }
-        const { bytes, removed } = stripExif(buffer);
-        if (!removed) { ws.toast("这张图本来就没有 EXIF 段", { type: "error" }); return; }
-        download(new Blob([bytes], { type: "image/jpeg" }), `${baseName(stripExt(doc.file.name))}-clean.jpg`);
-        ws.status.done(`已删掉 ${formatBytes(removed)} 元数据，图片本身没动`);
+        if (!doc || inspected?.doc !== doc || !inspected.info.app1Count) return;
+        const { info } = inspected;
+        download(info.withoutExif(), `${baseName(stripExt(doc.file.name))}-clean.jpg`);
+        ws.toast(`已移除 ${formatBytes(info.app1Bytes)} 的 EXIF 数据`, { type: "ok" });
       }
 
       const onImage = () => inspect(ws.doc);
@@ -160,6 +154,8 @@ export function infoPanel(ws) {
           group("清理", stripBtn, stripNote),
         ],
         dispose() {
+          active?.abort();
+          inspected = null;
           offLoad();
           offSelect();
         },
