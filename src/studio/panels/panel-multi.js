@@ -2,7 +2,7 @@
 // 它们都吃左边那份图片列表 —— 单图工具改的是"当前这张"，这里吃的是"全部"。
 
 import { el } from "../../ui/dom.js";
-import { formatBytes, parseBytes, stripExt, baseName } from "../../core/format.js";
+import { formatBytes, stripExt, baseName } from "../../core/format.js";
 import { createZip } from "../../core/zip.js";
 import { exportImage } from "../../core/pipeline.js";
 import { createPdf, SIZES } from "../../core/pdf.js";
@@ -11,7 +11,7 @@ import { MODES, ALIGNS, FITS, DEFAULT as STITCH_DEFAULT, computeLayout, drawStit
 import { makeCanvas, ctx2d } from "../../core/encode.js";
 import { download } from "../workspace.js";
 import {
-  field, group, chips, seg, slider, formatSeg, primaryBtn, ghostBtn, statRow, hint, FORMAT_LABEL,
+  field, group, chips, seg, slider, formatSeg, primaryBtn, ghostBtn, statRow, hint, FORMAT_LABEL, targetSizeControl,
 } from "../controls.js";
 
 const IMG_FORMATS = ["png", "jpeg", "webp", "gif"];
@@ -393,21 +393,13 @@ export function batchPanel(ws) {
       const fmtSeg = formatSeg(IMG_FORMATS, opts.format, (f) => {
         opts.format = f;
         qualityField.hidden = f === "png" || f === "gif";
+        target.sync();
       });
 
       const q = slider({ min: 30, max: 95, value: 80, format: (v) => `${v}%`, onInput: (v) => { opts.quality = v / 100; } });
       const qualityField = field("质量", q.input, q.out);
 
-      // 存的是字节数：exportImage 只认 targetBytes，存原始字符串等于没设
-      const targetNote = el("div.hint");
-      const targetInput = el("input", {
-        type: "text", placeholder: "例如 500kb，留空则不限制",
-        oninput: () => {
-          const raw = targetInput.value.trim();
-          opts.target = raw ? parseBytes(raw) : null;
-          targetNote.textContent = !raw ? "" : opts.target ? `每张不超过 ${formatBytes(opts.target)}` : "看不懂这个写法，试试 500kb 或 1.5mb";
-        },
-      });
+      const target = targetSizeControl(opts, q.input);
 
       function refresh() {
         const total = ws.docs.reduce((s, d) => s + d.file.size, 0);
@@ -418,6 +410,7 @@ export function batchPanel(ws) {
       }
 
       const exportBtn = primaryBtn("全部处理并下载 ZIP", async () => {
+        if (!target.input.reportValidity()) return;
         if (!ws.docs.length) { ws.toast("先拖几张图片进来", { type: "error" }); return; }
         progress.hidden = false;
         ws.status.show(`正在处理 ${ws.docs.length} 张…`);
@@ -458,7 +451,7 @@ export function batchPanel(ws) {
       return {
         nodes: [
           group("输出格式", fmtSeg, qualityField),
-          group("目标体积", field("每张上限", targetInput), targetNote, hint("留空就统一用上面的质量。填了就对每张单独二分，没压到也照样导出。")),
+          group("目标体积", field("每张上限", target.input), target.note),
           group("待处理", info, progress, exportBtn),
         ],
         dispose() { offDocs(); offLoad(); },

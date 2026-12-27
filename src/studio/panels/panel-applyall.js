@@ -8,8 +8,8 @@
 import { createZip } from "../../core/zip.js";
 import { exportImage } from "../../core/pipeline.js";
 import { POSITION_BOUND, POSITION_LABELS, describeActive, overridesForAll, stateFor } from "../../core/applyall.js";
-import { formatBytes, parseBytes, stripExt, baseName } from "../../core/format.js";
-import { field, formatSeg, group, hint, primaryBtn, slider, statRow } from "../controls.js";
+import { stripExt, baseName } from "../../core/format.js";
+import { field, formatSeg, group, hint, primaryBtn, slider, statRow, targetSizeControl } from "../controls.js";
 import { el } from "../../ui/dom.js";
 import { download, effectDefaults, effectOptsOf } from "../workspace.js";
 
@@ -37,23 +37,11 @@ export function applyAllPanel(ws) {
         formatSeg(["png", "jpeg", "webp", "avif"], opts.format, (f) => {
           opts.format = f;
           qualityField.hidden = f === "png";
+          target.sync();
         }),
       );
 
-      const targetNote = el("div.hint");
-      const targetInput = el("input", {
-        type: "text",
-        placeholder: "例如 500kb，留空则不限制",
-        oninput: () => {
-          const raw = targetInput.value.trim();
-          opts.target = raw ? parseBytes(raw) : null;
-          targetNote.textContent = !raw
-            ? ""
-            : opts.target
-              ? `每张不超过 ${formatBytes(opts.target)}`
-              : "看不懂这个写法，试试 500kb 或 1.5mb";
-        },
-      });
+      const target = targetSizeControl(opts, q.input);
 
       function refresh() {
         const { labels } = describeActive(ws, effectDefaults());
@@ -65,6 +53,7 @@ export function applyAllPanel(ws) {
       }
 
       const exportBtn = primaryBtn("套用到全部并下载 ZIP", async () => {
+        if (!target.input.reportValidity()) return;
         if (!ws.docs.length) {
           ws.toast("先拖几张图片进来");
           return;
@@ -126,12 +115,7 @@ export function applyAllPanel(ws) {
             hint("这里显示「你现在调了什么」。什么都没调就没必要用它 —— 那种情况用「批量」面板转格式更快。"),
           ),
           group("输出格式", fmtHolder, qualityField),
-          group(
-            "目标体积",
-            field("每张上限", targetInput),
-            targetNote,
-            hint("留空就统一用上面的质量。填了就对每张单独二分，没压到也照样导出。"),
-          ),
+          group("目标体积", field("每张上限", target.input), target.note),
           group(
             "不套的部分",
             hint(

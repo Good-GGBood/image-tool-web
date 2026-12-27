@@ -36,6 +36,7 @@ npm run preview -- --port 5261 --strictPort
 ```sh
 npm run check:studio -- 5261
 npm run check:storage -- 5261
+npm run check:export -- 5261
 npm run sweep -- 5261
 npm run memcheck -- 5261 --rounds 4
 ```
@@ -44,6 +45,7 @@ npm run memcheck -- 5261 --rounds 4
 
 - `check:studio`：真实下载、解码并检查 PNG 像素，覆盖打码、旋转、切图、历史和移动抽屉。
 - `check:storage` 在隔离的浏览器环境验证 IndexedDB 存档、刷新恢复、暂停、删除和损坏数据恢复。
+- `check:export` 使用合成图，读取实际下载的 JPG、PNG 和 GIF，检查格式和目标体积提示。
 - `sweep`：桌面空状态和窄屏双图逐项打开工具，检查面板、图标、报错与横向溢出。
 - `memcheck`：在生产构建上重复打开工具，查看 JS 堆、DOM 和监听器增量。不宜用开发模式的数字作比较。
 

@@ -78,17 +78,17 @@ export async function encodeCanvas(canvas, { format = "jpeg", quality = 0.85, ba
     return wasmAvifEncode(canvas, quality);
   }
 
-  if (format === "jpeg" || background) {
-    const ctx = ctx2d(canvas);
-    const tmp = makeCanvas(canvas.width, canvas.height);
-    const tctx = ctx2d(tmp);
-    tctx.fillStyle = background ?? "#ffffff";
-    tctx.fillRect(0, 0, canvas.width, canvas.height);
-    tctx.drawImage(canvas, 0, 0);
-    void ctx;
-    return canvasToBlob(tmp, type, q);
-  }
+  if (format === "jpeg" || background) canvas = flatten(canvas, background);
   return canvasToBlob(canvas, type, q);
+}
+
+function flatten(canvas, background) {
+  const tmp = makeCanvas(canvas.width, canvas.height);
+  const ctx = ctx2d(tmp);
+  ctx.fillStyle = background ?? "#ffffff";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(canvas, 0, 0);
+  return tmp;
 }
 
 function clampQuality(q) {
@@ -127,35 +127,52 @@ export async function supportsFormat(format) {
 }
 
 /**
- * 目标体积：二分质量，3-6 次收敛。
+ * 目标体积：优先试最高质量。仍未命中时，保留最后一次机会给最低质量。
  * @param {(quality:number)=>Promise<Blob>} encode
  * @param {number} targetBytes
- * @param {{lo?:number,hi?:number,steps?:number}} opts
+ * @param {{lo?:number,hi?:number,steps?:number,signal?:AbortSignal}} opts
  */
-export async function encodeToTarget(encode, targetBytes, { lo = 0.3, hi = 0.95, steps = 6 } = {}) {
+export async function encodeToTarget(encode, targetBytes, { lo = 0.3, hi = 0.95, steps = 6, signal } = {}) {
+  if (!Number.isFinite(targetBytes) || targetBytes <= 0 || !Number.isInteger(steps) || steps < 1) {
+    throw new RangeError("无效的目标体积或编码次数");
+  }
   let best = null;
+  let smallest = null;
   let low = lo;
   let high = hi;
 
   for (let i = 0; i < steps; i++) {
-    const mid = (low + high) / 2;
-    const blob = await encode(mid);
-    if (!best || (blob.size <= targetBytes && blob.size > (best.size <= targetBytes ? best.size : -1))) {
+    signal?.throwIfAborted();
+    const lastChance = !best && i === steps - 1;
+    const q = i === 0 ? hi : lastChance ? lo : (low + high) / 2;
+    const blob = await encode(q);
+    signal?.throwIfAborted();
+    if (blob.size <= targetBytes) {
       best = blob;
+      smallest = null;
+      low = q;
+      if (q === hi || blob.size >= targetBytes * 0.95) break;
+    } else {
+      if (!best && (!smallest || blob.size < smallest.size)) smallest = blob;
+      high = q;
     }
-    if (blob.size > targetBytes) high = mid;
-    else low = mid;
-
-    if (Math.abs(blob.size - targetBytes) / targetBytes < 0.05 && blob.size <= targetBytes) {
-      best = blob;
-      break;
-    }
-    if (high - low < 0.02) break;
+    if (best && high - low < 0.02) break;
   }
+  return { blob: best ?? smallest, reached: best !== null };
+}
 
-  // 全部超目标：返回最低质量的
-  if (best && best.size > targetBytes) {
-    return { blob: best, reached: false };
+/** PNG / GIF 只编码一次，仍按实际字节数判断是否达标。 */
+export async function encodeOutput(canvas, { format, quality, targetBytes, signal }) {
+  signal?.throwIfAborted();
+  if (!targetBytes || format === "png" || format === "gif") {
+    const blob = await encodeCanvas(canvas, { format, quality });
+    return { blob, reached: !targetBytes || blob.size <= targetBytes };
   }
-  return { blob: best, reached: true };
+  // 同一幅 JPEG 只需铺一次白底，避免每次试质量都分配一张全尺寸画布。
+  const jpeg = format === "jpeg" ? flatten(canvas) : null;
+  return encodeToTarget(
+    q => jpeg ? canvasToBlob(jpeg, MIME.jpeg, q) : encodeCanvas(canvas, { format, quality: q }),
+    targetBytes,
+    { steps: format === "avif" ? 3 : 6, signal },
+  );
 }

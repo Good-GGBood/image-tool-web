@@ -16,13 +16,11 @@ export function formatBytes(bytes) {
 
 /** "1.5mb" / "800k" / "512000" -> bytes；无法解析返回 null */
 export function parseBytes(input) {
-  if (typeof input === "number") return Number.isFinite(input) ? input : null;
-  const m = String(input).trim().toLowerCase().match(/^([\d.]+)\s*(b|kb|k|mb|m|gb|g)?$/);
+  const m = String(input).trim().toLowerCase().match(/^(\d+(?:\.\d+)?|\.\d+)\s*(?:b|([kmg])(?:i?b)?)?$/);
   if (!m) return null;
-  const n = Number.parseFloat(m[1]);
-  if (!Number.isFinite(n) || n <= 0) return null;
-  const mult = { b: 1, k: 1024, kb: 1024, m: 1024 ** 2, mb: 1024 ** 2, g: 1024 ** 3, gb: 1024 ** 3 };
-  return Math.round(n * (mult[m[2] ?? "b"] ?? 1));
+  const mult = { k: 1024, m: 1024 ** 2, g: 1024 ** 3 };
+  const bytes = Math.floor(Number(m[1]) * (mult[m[2]] ?? 1));
+  return Number.isSafeInteger(bytes) && bytes > 0 ? bytes : null;
 }
 
 export function formatPct(ratio, digits = 1) {

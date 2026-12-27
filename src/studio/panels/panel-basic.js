@@ -2,14 +2,14 @@
 // 面板契约（app.js 依赖）：() => { title, desc, build() => { nodes, dispose? } }
 
 import { el, debounce } from "../../ui/dom.js";
-import { formatBytes, parseBytes, formatPct, stripExt, baseName } from "../../core/format.js";
+import { formatBytes, formatPct, stripExt, baseName } from "../../core/format.js";
 import { effectOptsOf } from "../workspace.js";
 import { outputSize } from "../../core/transform.js";
 import { exportImage } from "../../core/pipeline.js";
 import { supportsFormat } from "../../core/encode.js";
 import { createExifPanel } from "../../ui/exif-panel.js";
 import {
-  field, group, chips, slider, formatSeg, primaryBtn, ghostBtn, statRow, hint, FORMAT_LABEL,
+  field, group, chips, slider, formatSeg, primaryBtn, ghostBtn, statRow, targetSizeControl,
 } from "../controls.js";
 
 const ALL = ["webp", "jpeg", "png", "avif", "gif"];
@@ -27,34 +27,35 @@ async function disableUnsupported(seg) {
 
 /** 估算用的串行锁：AVIF 一次要一两秒，拖动滑杆会打出一串请求，只认最后一个 */
 function createEstimator(render) {
-  let seq = 0;
-  let busy = false;
-  let dirty = false;
+  let current = null;
+  let queued = false;
   let dead = false;
-  const schedule = debounce(run, 230);
+  const start = debounce(run, 230);
 
   async function run() {
     if (dead) return;
-    if (busy) { dirty = true; return; }
-    busy = true;
-    const token = ++seq;
+    if (current) { queued = true; return; }
+    current = new AbortController();
     try {
-      const res = await render(token);
-      if (token !== seq || res === undefined) return;
+      await render(current.signal);
     } finally {
-      busy = false;
-      if (dirty) { dirty = false; schedule(); }
+      current = null;
+      if (queued) { queued = false; void run(); }
     }
   }
 
   return {
-    schedule,
-    /** 任何 await 之后调它，为真说明这次结果已经过期，直接丢掉 */
-    stale: (token) => token !== seq || dead,
+    schedule() {
+      if (dead) return;
+      current?.abort();
+      queued = false;
+      start();
+    },
     kill() {
       dead = true;
-      seq++;
-      schedule.cancel();
+      queued = false;
+      current?.abort();
+      start.cancel();
     },
   };
 }
@@ -94,7 +95,7 @@ export function startPanel(ws) {
 export function compressPanel(ws) {
   return {
     title: "压缩",
-    desc: "填个目标体积，自动二分质量，压在目标以内。",
+    desc: "可设置体积上限和最大边长，下载前先看预计大小。",
     build() {
       const opts = { format: "webp", quality: 0.8, target: null, maxEdge: 0 };
       const stats = el("div.stats");
@@ -107,34 +108,15 @@ export function compressPanel(ws) {
       });
       const qualityField = field("质量", q.input, q.out);
 
-      const targetInput = el("input", {
-        type: "text",
-        placeholder: "例如 500kb、1.5mb",
-        oninput: () => {
-          opts.target = parseBytes(targetInput.value);
-          syncTarget();
-          est.schedule();
-        },
-      });
-      const targetHint = hint("填了目标体积就忽略上面的质量 —— 自动找刚好达标的那一档。");
-      const presetBox = chips(TARGETS, null, (bytes) => {
-        targetInput.value = formatBytes(bytes);
-        opts.target = bytes;
-        syncTarget();
+      const target = targetSizeControl(opts, q.input, bytes => {
+        presetBox.set(bytes);
         est.schedule();
       });
-
-      function syncTarget() {
-        const on = !!opts.target;
-        q.input.disabled = on;
-        qualityField.style.opacity = on ? ".45" : "";
-        targetHint.hidden = !on;
-        presetBox.set(opts.target);
-      }
+      const presetBox = chips(TARGETS, null, bytes => target.set(bytes));
 
       const fmtSeg = formatSeg(ALL, opts.format, (f) => {
         opts.format = f;
-        // PNG 与 GIF 都没有质量参数
+        target.sync();
         qualityField.hidden = f === "png" || f === "gif";
         est.schedule();
       });
@@ -151,19 +133,24 @@ export function compressPanel(ws) {
         ws.render();
       }
 
-      const est = createEstimator(async (token) => {
+      const est = createEstimator(async (signal) => {
         const doc = ws.doc;
         if (!doc) return;
+        if (!target.input.validity.valid) {
+          stats.replaceChildren(statRow("提示", "请修正体积上限"));
+          return;
+        }
         const slow = opts.format === "avif";
         stats.replaceChildren(
           statRow("输出尺寸", "计算中"),
           statRow("输出体积", slow ? "AVIF 编码较慢…" : "估算中"),
         );
         try {
-          const res = await exportImage(doc.source, ws.state, effectOptsOf(ws, {
-            format: opts.format, quality: opts.quality, targetBytes: opts.target,
-          }));
-          if (est.stale(token)) return;
+          const res = await exportImage(doc.source, ws.state, {
+            ...effectOptsOf(ws, { format: opts.format, quality: opts.quality, targetBytes: opts.target }),
+            signal,
+          });
+          if (signal.aborted) return;
           const pct = formatPct(res.blob.size / doc.file.size - 1);
           const change = statRow("体积变化", pct);
           change.querySelector("b").className = res.blob.size <= doc.file.size ? "is-good" : "is-bad";
@@ -180,20 +167,17 @@ export function compressPanel(ws) {
           }
           stats.replaceChildren(...nodes);
         } catch (err) {
-          if (est.stale(token)) return;
+          if (signal.aborted) return;
           stats.replaceChildren(statRow("估算失败", String(err.message || err)));
         }
       });
 
       const exportBtn = primaryBtn("压缩并下载", async () => {
-        const res = await ws.export({
-          format: opts.format,
-          quality: opts.quality,
-          targetBytes: opts.target,
-          suffix: opts.target ? "min" : "compressed",
-        });
-        if (res && opts.target && !res.reached) {
-          ws.toast("已压到最低质量仍超过目标，再配一下尺寸", { type: "error", ttl: 5000 });
+        if (!target.input.reportValidity()) return;
+        const { format, quality, target: targetBytes } = opts;
+        const res = await ws.export({ format, quality, targetBytes, suffix: targetBytes ? "min" : "compressed" });
+        if (res && targetBytes && !res.reached) {
+          ws.toast("文件仍超过上限，请缩小尺寸或换用其他格式。", { type: "error", ttl: 5000 });
         }
       });
 
@@ -201,10 +185,8 @@ export function compressPanel(ws) {
         exif.show(ws.doc.file);
         const size = ws.state.resize && outputSize(ws.state);
         scaleChips.set(ws.state.resize?.maxEdge ?? (size ? Math.max(size.width, size.height) : 0));
-        syncTarget();
         est.schedule();
       };
-      targetHint.hidden = true;
       const offLoad = ws.on("load", onLoad);
       const offSelect = ws.on("select", onLoad);
 
@@ -216,7 +198,7 @@ export function compressPanel(ws) {
         nodes: [
           group("文件", exif.node),
           group("输出格式", fmtSeg, qualityField),
-          group("目标体积", field("上限", targetInput), presetBox, targetHint),
+          group("目标体积", field("上限", target.input), presetBox, target.note),
           group("最大边长（像素）", scaleChips),
           group("预计", stats, exportBtn),
         ],
@@ -256,7 +238,7 @@ export function convertPanel(ws) {
         est.schedule();
       });
 
-      const est = createEstimator(async (token) => {
+      const est = createEstimator(async (signal) => {
         const doc = ws.doc;
         if (!doc) return;
         const slow = opts.format === "avif";
@@ -265,8 +247,8 @@ export function convertPanel(ws) {
           statRow("输出体积", slow ? "AVIF 编码较慢…" : "估算中"),
         );
         try {
-          const res = await exportImage(doc.source, ws.state, effectOptsOf(ws, opts));
-          if (est.stale(token)) return;
+          const res = await exportImage(doc.source, ws.state, { ...effectOptsOf(ws, opts), signal });
+          if (signal.aborted) return;
           stats.replaceChildren(
             statRow("输出尺寸", `${res.width} × ${res.height}`),
             statRow("输出体积", formatBytes(res.blob.size)),
@@ -274,7 +256,7 @@ export function convertPanel(ws) {
             statRow("体积变化", formatPct(res.blob.size / doc.file.size - 1)),
           );
         } catch (err) {
-          if (est.stale(token)) return;
+          if (signal.aborted) return;
           stats.replaceChildren(statRow("估算失败", String(err.message || err)));
         }
       });

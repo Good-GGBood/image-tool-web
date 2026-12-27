@@ -1,6 +1,7 @@
 // 参数面板的通用控件。所有工具的右侧面板都从这里拼，避免每个工具抄一遍。
 
 import { el, setRangeFill } from "../ui/dom.js";
+import { formatBytes, parseBytes } from "../core/format.js";
 
 export const FORMAT_LABEL = { jpeg: "JPG", png: "PNG", webp: "WebP", avif: "AVIF", gif: "GIF" };
 
@@ -95,4 +96,34 @@ export function statRow(label, value) {
 
 export function hint(text) {
   return el("div.hint", { text });
+}
+
+/** 压缩、批量、套用到全部共用的体积限制。空白与无效输入要明确区分。 */
+export function targetSizeControl(opts, quality, onInput) {
+  const input = el("input", { type: "text", placeholder: "例如 500 KB，留空则不限制" });
+  const note = el("div.hint", { role: "status" });
+  function sync() {
+    const raw = input.value.trim();
+    opts.target = parseBytes(raw);
+    const invalid = !!raw && opts.target === null;
+    const fixed = opts.format === "png" || opts.format === "gif";
+    const message = "请输入正数和体积单位，例如 500 KB 或 1.5 MB。";
+    input.setCustomValidity(invalid ? message : "");
+    input.setAttribute("aria-invalid", String(invalid));
+    quality.disabled = !!opts.target;
+    note.hidden = !raw;
+    note.textContent = invalid ? message : !raw ? "" : fixed
+      ? FORMAT_LABEL[opts.format] + " 无质量选项，只检查文件大小，超出上限也会导出。"
+      : "自动调整质量，目标为 " + formatBytes(opts.target) + "。超出上限也会导出。";
+  }
+  function changed() {
+    sync();
+    onInput?.(opts.target);
+  }
+  input.addEventListener("input", changed);
+  sync();
+  return {
+    input, note, sync,
+    set(bytes) { input.value = formatBytes(bytes); changed(); },
+  };
 }

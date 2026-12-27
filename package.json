@@ -12,7 +12,8 @@
     "memcheck": "node scripts/memory-check.mjs",
     "sweep": "node scripts/sweep.mjs",
     "check:studio": "node scripts/studio-check.mjs",
-    "check:storage": "node scripts/storage-check.mjs"
+    "check:storage": "node scripts/storage-check.mjs",
+    "check:export": "node scripts/export-check.mjs"
   },
   "devDependencies": {
     "vite": "^7.1.5",

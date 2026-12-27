@@ -1,6 +1,6 @@
 // 渲染管线：state + source -> Blob。主线程与 Worker 共用（只依赖 Canvas2D 接口）。
 
-import { makeCanvas, ctx2d, encodeCanvas, encodeToTarget, supportsFormat, EXT } from "./encode.js";
+import { makeCanvas, ctx2d, encodeOutput, supportsFormat, EXT } from "./encode.js";
 import { paint, outputSize } from "./transform.js";
 import { applyRegions } from "./redact.js";
 import { drawWatermark } from "./watermark.js";
@@ -820,20 +820,10 @@ export async function exportImage(source, state, opts) {
   if (!(await supportsFormat(format))) {
     throw new Error(`当前浏览器不支持导出 ${format.toUpperCase()}，请换一种格式`);
   }
+  opts?.signal?.throwIfAborted();
 
   const { canvas } = renderToCanvas(source, state, { regions, watermark, stamp, liquify, denoise, retouch, wb, adjust, replace, hue, channel, mono, curves, gradient, toning, lut, colormatch, colorblind, sharpen, clahe, tilt, radial, grain, dither, halftone, mask, annotate, dehaze, glow, starburst, godray, motion, oilpaint, sketch, lineart, ndgrad, aberration, ripple, texture, speedline, colorbalance, pixelate, orton, colorpop, lightleak, glitch, scanline, bokeh, vintage, woodcut, watercolor, inkwash, emboss, redeye, flare, levels, shadowhl, double, inpaint, hsl, lowpoly, lighting, cmyk, docscan, pixelsort, shape, polar, pagecurl, weather, longshadow, deband, wetglass, tileable, tonemap, negative, chromakey, colortoalpha, freqsep, descratch, deglare, falsecolor, halation, anamorphic, keystone, panini, defringe, descreen, fftnotch, deblock, devignette, dering, deseal, deconvolve, destripe, chromanoise, normalmap, radialfilter, stegano, typeset, loupe, clone, crossprocess, primarygrade, lumamask, highrec, contour, anaglyph, cyanotype, skyreplace, lensdirt, meshwarp, crayon, foil, marbling, weave, scraperboard, waxseal, selective, rubbing, crumple, riso, stainedglass, rust, woodgrain, crackle, papercut, twirl, jigsaw, stipple, stereogram, camouflage, tartan, engrave, indexed, leather, frost, brushedmetal, drybrush, duotonecurve, fracture, separation });
 
-  // GIF 没有质量参数，二分只会重复量化同一份像素，纯浪费
-  if (targetBytes && format !== "png" && format !== "gif") {
-    const { blob, reached } = await encodeToTarget(
-      (q) => encodeCanvas(canvas, { format, quality: q }),
-      targetBytes,
-      // AVIF 每次编码要 2-3s，二分 6 次就是 15s+，砍到 3 次
-      format === "avif" ? { steps: 3 } : undefined,
-    );
-    return { blob, reached, width: canvas.width, height: canvas.height, ext: EXT[format] };
-  }
-
-  const blob = await encodeCanvas(canvas, { format, quality });
-  return { blob, reached: true, width: canvas.width, height: canvas.height, ext: EXT[format] };
+  const { blob, reached } = await encodeOutput(canvas, { format, quality, targetBytes, signal: opts?.signal });
+  return { blob, reached, width: canvas.width, height: canvas.height, ext: EXT[format] };
 }
