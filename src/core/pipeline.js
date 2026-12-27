@@ -824,6 +824,11 @@ export async function exportImage(source, state, opts) {
 
   const { canvas } = renderToCanvas(source, state, { regions, watermark, stamp, liquify, denoise, retouch, wb, adjust, replace, hue, channel, mono, curves, gradient, toning, lut, colormatch, colorblind, sharpen, clahe, tilt, radial, grain, dither, halftone, mask, annotate, dehaze, glow, starburst, godray, motion, oilpaint, sketch, lineart, ndgrad, aberration, ripple, texture, speedline, colorbalance, pixelate, orton, colorpop, lightleak, glitch, scanline, bokeh, vintage, woodcut, watercolor, inkwash, emboss, redeye, flare, levels, shadowhl, double, inpaint, hsl, lowpoly, lighting, cmyk, docscan, pixelsort, shape, polar, pagecurl, weather, longshadow, deband, wetglass, tileable, tonemap, negative, chromakey, colortoalpha, freqsep, descratch, deglare, falsecolor, halation, anamorphic, keystone, panini, defringe, descreen, fftnotch, deblock, devignette, dering, deseal, deconvolve, destripe, chromanoise, normalmap, radialfilter, stegano, typeset, loupe, clone, crossprocess, primarygrade, lumamask, highrec, contour, anaglyph, cyanotype, skyreplace, lensdirt, meshwarp, crayon, foil, marbling, weave, scraperboard, waxseal, selective, rubbing, crumple, riso, stainedglass, rust, woodgrain, crackle, papercut, twirl, jigsaw, stipple, stereogram, camouflage, tartan, engrave, indexed, leather, frost, brushedmetal, drybrush, duotonecurve, fracture, separation });
 
-  const { blob, reached } = await encodeOutput(canvas, { format, quality, targetBytes, signal: opts?.signal });
-  return { blob, reached, width: canvas.width, height: canvas.height, ext: EXT[format] };
+  try {
+    const { blob, reached } = await encodeOutput(canvas, { format, quality, targetBytes, signal: opts?.signal });
+    return { blob, reached, width: canvas.width, height: canvas.height, ext: EXT[format] };
+  } finally {
+    // 仅释放本次 renderToCanvas 创建的输出画布，源图和工作台预览仍归调用方所有。
+    canvas.width = canvas.height = 0;
+  }
 }

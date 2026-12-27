@@ -1,7 +1,8 @@
 // 开始 / 压缩 / 转换 三个面板。
 // 面板契约（app.js 依赖）：() => { title, desc, build() => { nodes, dispose? } }
 
-import { el, debounce } from "../../ui/dom.js";
+import { el } from "../../ui/dom.js";
+import { createOutputPreview } from "../output-preview.js";
 import { formatBytes, formatPct, stripExt, baseName } from "../../core/format.js";
 import { effectOptsOf } from "../workspace.js";
 import { outputSize } from "../../core/transform.js";
@@ -24,39 +25,57 @@ async function disableUnsupported(seg) {
   }
 }
 
-/** 估算用的串行锁：AVIF 一次要一两秒，拖动滑杆会打出一串请求，只认最后一个 */
-function createEstimator(render) {
-  let current = null;
-  let queued = false;
-  let dead = false;
-  const start = debounce(run, 230);
-
-  async function run() {
-    if (dead) return;
-    if (current) { queued = true; return; }
-    current = new AbortController();
+function createEstimator(ws, opts, stats, target) {
+  const preview = createOutputPreview(async signal => {
+    const doc = ws.doc;
+    const output = { format: opts.format, quality: opts.quality, targetBytes: opts.target };
     try {
-      await render(current.signal);
+      const res = await ws.editor.exportImage(doc.source, ws.state, { ...effectOptsOf(ws, output), signal });
+      signal.throwIfAborted();
+      const change = statRow("体积变化", formatPct(res.blob.size / doc.file.size - 1));
+      change.querySelector("b").className = res.blob.size <= doc.file.size ? "is-good" : "is-bad";
+      const nodes = [
+        statRow("输出尺寸", `${res.width} × ${res.height}`),
+        statRow("输出体积", formatBytes(res.blob.size)),
+        statRow("原始体积", formatBytes(doc.file.size)),
+        change,
+      ];
+      if (output.targetBytes) {
+        const row = statRow("目标", res.reached ? "已达标" : "未达标");
+        row.querySelector("b").className = res.reached ? "is-good" : "is-bad";
+        nodes.push(row);
+      }
+      stats.replaceChildren(...nodes);
+      return res;
+    } catch (err) {
+      if (!signal.aborted) stats.replaceChildren(statRow("估算失败", String(err.message || err)));
+      throw err;
+    }
+  });
+
+  const hint = message => stats.replaceChildren(statRow("提示", message));
+  function schedule() {
+    if (!ws.doc || target && !target.input.validity.valid) {
+      preview.invalidate();
+      hint(ws.doc ? "请修正体积上限" : "先选一张图片");
+      return;
+    }
+    stats.replaceChildren(
+      statRow("输出尺寸", "计算中"),
+      statRow("输出体积", opts.format === "avif" ? "AVIF 编码较慢…" : "估算中"),
+    );
+    preview.schedule();
+  }
+  async function download(signal) {
+    const cancelled = () => hint("已取消，可重新下载");
+    signal.addEventListener("abort", cancelled, { once: true });
+    try {
+      return await preview.read(signal);
     } finally {
-      current = null;
-      if (queued) { queued = false; void run(); }
+      signal.removeEventListener("abort", cancelled);
     }
   }
-
-  return {
-    schedule() {
-      if (dead) return;
-      current?.abort();
-      queued = false;
-      start();
-    },
-    kill() {
-      dead = true;
-      queued = false;
-      current?.abort();
-      start.cancel();
-    },
-  };
+  return { schedule, download, dispose: preview.dispose };
 }
 
 /* ---------------- 开始 ---------------- */
@@ -132,49 +151,12 @@ export function compressPanel(ws) {
         ws.render();
       }
 
-      const est = createEstimator(async (signal) => {
-        const doc = ws.doc;
-        if (!doc) return;
-        if (!target.input.validity.valid) {
-          stats.replaceChildren(statRow("提示", "请修正体积上限"));
-          return;
-        }
-        const slow = opts.format === "avif";
-        stats.replaceChildren(
-          statRow("输出尺寸", "计算中"),
-          statRow("输出体积", slow ? "AVIF 编码较慢…" : "估算中"),
-        );
-        try {
-          const res = await ws.editor.exportImage(doc.source, ws.state, {
-            ...effectOptsOf(ws, { format: opts.format, quality: opts.quality, targetBytes: opts.target }),
-            signal,
-          });
-          if (signal.aborted) return;
-          const pct = formatPct(res.blob.size / doc.file.size - 1);
-          const change = statRow("体积变化", pct);
-          change.querySelector("b").className = res.blob.size <= doc.file.size ? "is-good" : "is-bad";
-          const nodes = [
-            statRow("输出尺寸", `${res.width} × ${res.height}`),
-            statRow("输出体积", formatBytes(res.blob.size)),
-            statRow("原始体积", formatBytes(doc.file.size)),
-            change,
-          ];
-          if (opts.target) {
-            const t = statRow("目标", res.reached ? "已达标" : "未达标");
-            t.querySelector("b").className = res.reached ? "is-good" : "is-bad";
-            nodes.push(t);
-          }
-          stats.replaceChildren(...nodes);
-        } catch (err) {
-          if (signal.aborted) return;
-          stats.replaceChildren(statRow("估算失败", String(err.message || err)));
-        }
-      });
+      const est = createEstimator(ws, opts, stats, target);
 
       const exportBtn = primaryBtn("压缩并下载", async () => {
         if (!target.input.reportValidity()) return;
         const { format, quality, target: targetBytes } = opts;
-        const res = await ws.export({ format, quality, targetBytes, suffix: targetBytes ? "min" : "compressed" });
+        const res = await ws.export({ format, quality, targetBytes, suffix: targetBytes ? "min" : "compressed" }, est.download);
         if (res && targetBytes && !res.reached) {
           ws.toast("文件仍超过上限，请缩小尺寸或换用其他格式。", { type: "error", ttl: 5000 });
         }
@@ -204,7 +186,8 @@ export function compressPanel(ws) {
         dispose() {
           offLoad();
           offSelect();
-          est.kill();
+          exif.clear();
+          est.dispose();
         },
       };
     },
@@ -237,28 +220,7 @@ export function convertPanel(ws) {
         est.schedule();
       });
 
-      const est = createEstimator(async (signal) => {
-        const doc = ws.doc;
-        if (!doc) return;
-        const slow = opts.format === "avif";
-        stats.replaceChildren(
-          statRow("输出尺寸", "计算中"),
-          statRow("输出体积", slow ? "AVIF 编码较慢…" : "估算中"),
-        );
-        try {
-          const res = await ws.editor.exportImage(doc.source, ws.state, { ...effectOptsOf(ws, opts), signal });
-          if (signal.aborted) return;
-          stats.replaceChildren(
-            statRow("输出尺寸", `${res.width} × ${res.height}`),
-            statRow("输出体积", formatBytes(res.blob.size)),
-            statRow("原始体积", formatBytes(doc.file.size)),
-            statRow("体积变化", formatPct(res.blob.size / doc.file.size - 1)),
-          );
-        } catch (err) {
-          if (signal.aborted) return;
-          stats.replaceChildren(statRow("估算失败", String(err.message || err)));
-        }
-      });
+      const est = createEstimator(ws, opts, stats);
 
       const exportBtn = primaryBtn("转换并下载", () => {
         const custom = (nameInput.value || "").trim().replace(/[\\/:*?"<>|]/g, "_");
@@ -267,7 +229,7 @@ export function convertPanel(ws) {
           format: opts.format,
           quality: opts.quality,
           filename: `${base}.${opts.format === "jpeg" ? "jpg" : opts.format}`,
-        });
+        }, est.download);
       });
 
       const onLoad = () => { exif.show(ws.doc.file); est.schedule(); };
@@ -288,7 +250,8 @@ export function convertPanel(ws) {
         dispose() {
           offLoad();
           offSelect();
-          est.kill();
+          exif.clear();
+          est.dispose();
         },
       };
     },

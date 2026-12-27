@@ -49,6 +49,15 @@ try {
     return c.toDataURL().split(",")[1];
   }), "base64");
   const file = name => ({ name, mimeType: "image/png", buffer });
+  const countEncodings = () => page.evaluate(() => window.encoded);
+  await page.evaluate(() => {
+    const encode = OffscreenCanvas.prototype.convertToBlob;
+    window.encoded = 0;
+    OffscreenCanvas.prototype.convertToBlob = function (opts) {
+      if (this.width === 96 && this.height === 60) window.encoded++;
+      return encode.call(this, opts);
+    };
+  });
   await input.setInputFiles(file("test.png"));
   await page.locator(".doc-open").waitFor();
   await target.fill("1.2.3MB");
@@ -59,12 +68,17 @@ try {
     await act(format);
     await target.fill("1 B");
     await side.getByText("未达标", { exact: true }).waitFor();
+    const before = await countEncodings();
     const data = await download();
+    assert.equal(await countEncodings(), before, format + " 估算后下载不应再编码");
     assert.ok(data.length > 1);
     assert.ok(data.toString("hex", 0, 4).startsWith(signature));
     await target.fill("1 MiB");
     await side.getByText("已达标", { exact: true }).waitFor();
+    const relaxed = await countEncodings();
+    if (format !== "GIF") assert.ok(relaxed > before, "改变上限后必须重新估算");
     assert.ok((await download()).length <= 1024 ** 2);
+    assert.equal(await countEncodings(), relaxed);
     console.log(format, "实际下载体积和达标状态一致");
   }
   await act("WebP");
@@ -73,6 +87,18 @@ try {
   assert.ok(await side.locator('input[type="range"]').first().isDisabled());
   await target.fill("");
   assert.ok(await side.locator('input[type="range"]').first().isEnabled());
+  await tool("convert");
+  await side.getByText("体积变化", { exact: true }).waitFor();
+  const converted = await countEncodings();
+  await side.locator('input[type="text"]').fill("sample");
+  const webp = await download();
+  assert.equal(webp.toString("ascii", 8, 12), "WEBP");
+  assert.equal(await countEncodings(), converted, "只改文件名仍可复用");
+  await act("PNG");
+  const png = await download();
+  assert.equal(png.toString("hex", 0, 4), "89504e47");
+  assert.equal(await countEncodings(), converted + 1, "点下载时直接使用这次新设置");
+  console.log("估算后下载、修改目标、只改文件名与立即切格式的编码次数通过");
 
   // 故意延迟原生编码的返回，控制切图、取消和连点的先后顺序。
   await page.goto(studioUrl());

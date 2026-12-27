@@ -1115,7 +1115,7 @@ export function createWorkspace(host) {
   // ---------- 导出单张 ----------
   let exporting = null;
   ws.cancelExport = () => exporting?.abort();
-  ws.export = async (opts = {}) => {
+  ws.export = async (opts = {}, prepared = null) => {
     const doc = ws.doc;
     if (!doc) { toast("先选一张图片", { type: "error" }); return null; }
     const state = opts.state || ws.state;
@@ -1125,7 +1125,9 @@ export function createWorkspace(host) {
     const { signal } = exporting;
     status.beginExport("正在编码…", ws.cancelExport);
     try {
-      const res = await ws.editor.exportImage(doc.source, state, { ...effectOptsOf(ws, opts), signal });
+      const res = prepared
+        ? await prepared(signal)
+        : await ws.editor.exportImage(doc.source, state, { ...effectOptsOf(ws, opts), signal });
       signal.throwIfAborted();
       const base = stripExt(baseName(doc.file?.name || "image")) || "image";
       const name = opts.filename || `${base}${opts.suffix ? `-${opts.suffix}` : ""}.${res.ext}`;
@@ -1133,7 +1135,9 @@ export function createWorkspace(host) {
       emit("export", { ...res, name, format });
       return { ...res, name };
     } catch (err) {
-      if (!signal.aborted) toast("导出失败，" + (err.message || err), { type: "error" });
+      if (!signal.aborted && err.name !== "AbortError") {
+        toast("导出失败，" + (err.message || err), { type: "error" });
+      }
       return null;
     } finally {
       exporting = null;
