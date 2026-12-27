@@ -4,6 +4,19 @@ import { createHistory, LIMIT, UNNAMED } from "../src/core/history.js";
 
 const h = () => createHistory(5);
 
+test("重复状态不会再次生成缩略图，也不会截断重做", () => {
+  const s = h();
+  let calls = 0;
+  const thumb = () => "thumb-" + ++calls;
+  s.push(1, "第一步", thumb);
+  s.push(2, "第二步", thumb);
+  s.undo();
+  assert.equal(s.push(1, "重绘", thumb), false);
+  assert.equal(calls, 2);
+  assert.equal(s.entries()[0].thumb, "thumb-1");
+  assert.ok(s.canRedo());
+});
+
 test("空栈什么都没有", () => {
   const s = h();
   assert.equal(s.canUndo(), false);

@@ -1173,14 +1173,35 @@ duotonecurve: ws.duotonecurve && !isDuotoneCurveIdentity(ws.duotonecurve) ? ws.d
   const autosave = createAutosave({
     ...idbStore,
     delay: 900,
-    onError: () => toast("自动存档没写进去：本机存储可能满了，刷新后会丢这次编辑", { type: "error", ttl: 5000 }),
+    onError: (_, op) => {
+      const messages = {
+        get: "无法读取本机存档，仍可打开图片编辑。",
+        put: "无法写入本机存档，请在离开前导出图片。",
+        delete: "删除失败，本机可能仍保留着存档，请重试。",
+      };
+      toast(messages[op], { type: "error", ttl: 5000 });
+    },
   });
 
-  function autosaveNow() {
+  ws.setAutosave = enabled => enabled ? autosave.resume() : autosave.pause();
+  let restoreVersion = 0;
+  ws.deleteAutosave = async () => {
+    // 先收进撤销栈，避免延迟提交在删除后又写回同一份数据。
+    if (commitTimer || queued || paintFrame) ws.commit(true);
+    restoreVersion++;
+    const resume = !autosave.isStopped();
+    const result = autosave.discard();
+    if (resume) autosave.resume();
+    if (!await result) return false;
+    stage.querySelector(".restore-bar")?.remove();
+    return true;
+  };
+
+  function autosaveNow(value) {
     const doc = ws.doc;
-    if (!doc || applying) return;
+    if (!doc || applying || autosave.isStopped()) return;
     autosave.touch({
-      recipe: toRecipe(snapshot(), {
+      recipe: toRecipe(value ?? snapshot(), {
         name: doc.file?.name || "image",
         type: doc.file?.type || "image/png",
         width: doc.width,
@@ -1191,15 +1212,26 @@ duotonecurve: ws.duotonecurve && !isDuotoneCurveIdentity(ws.duotonecurve) ? ws.d
     });
   }
 
+  // 切到后台时浏览器可能暂停定时器，尽早提交两层防抖中的改动。
+  function flushEdits() {
+    if (commitTimer || queued || paintFrame) ws.commit(true);
+    void autosave.flush();
+  }
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") flushEdits();
+  });
+  window.addEventListener("pagehide", flushEdits);
+
   /**
    * 开机时问问要不要接着上次编辑。没有存档、存档坏了、图对不上，都直接不打扰。
    * @returns {Promise<boolean>} 真的弹了提示条就返回 true
    */
   ws.offerRestore = async () => {
     if (ws.doc) return false; // 已经自己打开了图，别插嘴
+    const version = restoreVersion;
     const saved = await autosave.restore();
     const got = parseRecipe(saved?.recipe);
-    if (ws.doc || !got.ok || !saved?.file) return false;
+    if (version !== restoreVersion || ws.doc || !got.ok || !(saved?.file instanceof Blob)) return false;
 
     let bar = null;
     const close = () => { bar?.remove(); bar = null; };
@@ -1213,19 +1245,30 @@ duotonecurve: ws.duotonecurve && !isDuotoneCurveIdentity(ws.duotonecurve) ? ws.d
         const file = saved.file instanceof File ? saved.file : new File([saved.file], doc.name, { type: doc.type });
         const [restored] = await ws.loadFiles([file]);
         if (!restored || ws.doc !== restored) return;
-        applySnapshot(got.recipe.state);
-        stepLabel = "恢复上次编辑";
-        ws.render();
-        history.reset(snapshot(), "恢复上次编辑");
+        const fresh = history.current();
+        try {
+          const snap = got.recipe.state;
+          if (doc.width !== restored.width || doc.height !== restored.height ||
+              doc.size !== file.size || !snap.state?.crop || !Array.isArray(snap.regions)) {
+            throw new Error("存档与原图不匹配");
+          }
+          applySnapshot(snap);
+        } catch {
+          // 中途抛错可能已经换掉部分参数。先恢复干净状态，再移除没有完整恢复的原图。
+          applySnapshot(fresh, true);
+          ws.removeDoc(ws.active);
+          toast("存档不完整或与原图不符，未能恢复。请重新导入图片。", { type: "error", ttl: 5000 });
+          return;
+        }
+        history.reset(snapshot(), "恢复上次编辑", stepThumb());
+        restored.edited = true;
+        renderList();
         syncHistory();
-        autosave.resume();
         emit("select", { doc: ws.doc, index: ws.active });
         toast("已接着上次的编辑", { ttl: 2600 });
       },
       onDiscard: async () => {
-        close();
-        await autosave.discard();
-        toast("那份存档已经删掉了", { ttl: 2200 });
+        if (await ws.deleteAutosave()) toast("那份存档已经删掉了", { ttl: 2200 });
       },
     });
     stage.append(bar);
@@ -1263,13 +1306,13 @@ duotonecurve: ws.duotonecurve && !isDuotoneCurveIdentity(ws.duotonecurve) ? ws.d
       commitTimer = 0;
       // 只有真的多了一步才算"这张改过"：push 会把和上一步相同的状态吃掉，
       // 那时候只是打开了面板看了一眼，不该在列表里点亮
-      if (history.push(snapshot(), stepLabel, stepThumb()) && ws.doc) {
+      const value = snapshot();
+      if (history.push(value, stepLabel, stepThumb)) {
         ws.doc.edited = true;
         docList.children[ws.active]?.classList.add("is-edited");
+        autosaveNow(value);
       }
       syncHistory();
-      // 存一份到本机：刷新之后还能接着编辑（同一份数据，不用再序列化第二遍）
-      if (history.size() > 1) autosaveNow();
       return;
     }
     clearTimeout(commitTimer);
@@ -1435,7 +1478,7 @@ duotonecurve: ws.duotonecurve && !isDuotoneCurveIdentity(ws.duotonecurve) ? ws.d
   redoBtn.addEventListener("click", () => ws.redo());
   document.addEventListener("keydown", (e) => {
     const mod = e.ctrlKey || e.metaKey;
-    if (!mod || e.altKey) return;
+    if (!mod || e.altKey || e.isComposing || document.querySelector("dialog[open]")) return;
     const key = e.key.toLowerCase();
     if (key !== "z" && key !== "y") return;
     // 输入框里让浏览器自己处理：名字框、目标体积框都是要靠撤销改错字的
@@ -1650,7 +1693,6 @@ duotonecurve: ws.duotonecurve && !isDuotoneCurveIdentity(ws.duotonecurve) ? ws.d
     ws.docs.push(...added);
     ws.active = first;
     stage.querySelector(".restore-bar")?.remove();
-    autosave.resume();
     drop.hidden = true;
     adoptDoc();
     renderList();
@@ -1767,6 +1809,7 @@ duotonecurve: ws.duotonecurve && !isDuotoneCurveIdentity(ws.duotonecurve) ? ws.d
   });
 
   document.addEventListener("paste", (e) => {
+    if (document.querySelector("dialog[open]") || document.body.classList.contains("is-searching")) return;
     const items = [...(e.clipboardData?.items ?? [])].filter((i) => i.type.startsWith("image/"));
     if (!items.length) return;
     e.preventDefault();

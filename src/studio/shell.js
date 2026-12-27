@@ -36,12 +36,14 @@ export function keyboardHelp(pick) {
   dlg.addEventListener("click", e => { if (e.target === dlg) dlg.close(); });
   document.body.append(dlg);
   document.addEventListener("keydown", e => {
-    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "o" && !dlg.open) {
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "o" && !document.querySelector("dialog[open]")) {
       e.preventDefault();
       pick();
     }
   });
-  return iconButton("keys", "键盘快捷键", () => dlg.showModal());
+  const button = iconButton("keys", "键盘快捷键", () => dlg.showModal());
+  button.classList.add("keyboard-help");
+  return button;
 }
 
 export function emptyStage(load) {

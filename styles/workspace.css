@@ -45,7 +45,8 @@ button:disabled { cursor: not-allowed; }
 #app .icon-btn:not(.fz-btn):hover, .key-head .icon-btn:hover { background: var(--panel-2); color: var(--text); }
 .icon-btn:not(.fz-btn) svg { width: 20px; height: 20px; }
 .top-actions { justify-content: end; gap: 5px; padding-right: 22px; }
-.badge-local { color: var(--muted); gap: 7px; font-size: 12.5px; white-space: nowrap; margin-right: 8px; }
+.badge-local { background: transparent; border: 0; padding: 0; cursor: pointer; color: var(--muted); gap: 7px; font-size: 12.5px; white-space: nowrap; margin-right: 8px; }
+.badge-local:hover { color: var(--text); }
 .badge-local::after { content: ""; height: 18px; border-right: 1px solid var(--line); margin-left: 12px; }
 .badge-local svg { width: 17px; color: var(--ok); }
 .fz-btn {
@@ -75,6 +76,11 @@ kbd {
 .key-head h2 { font-size: 17px; margin: 0; }
 .key-row { gap: 5px; padding: 11px 0; border-top: 1px solid var(--line-soft); }
 .key-row span { margin-right: auto; }
+.storage-settings p { color: var(--muted); line-height: 1.65; margin: 10px 0 16px; font-size: 14px; }
+.storage-settings p:empty { display: none; }
+.storage-settings label { cursor: pointer; font-weight: 600; gap: 9px; }
+.storage-settings input { width: 18px; height: 18px; margin: 0; }
+.storage-settings #save-note { margin-top: 0; }
 
 /* 导航：固定分类和收藏入口，中间列表独立滚动。 */
 .tool-nav {
@@ -378,7 +384,7 @@ button.batch-row { width: 100%; align-items: stretch; flex-direction: column; te
   .nav-open .nav-shade { display: block; position: fixed; inset: var(--top) 0 0; z-index: 50; background: rgb(12 13 25 / .4); }
   .badge-local::after { display: none; }
   .top-actions { padding-right: 10px; }
-  .top-actions button:first-of-type { display: none; }
+  .top-actions .keyboard-help { display: none; }
   .fz-btn { width: 88%; }
 }
 @media (max-width: 760px) {
@@ -386,7 +392,9 @@ button.batch-row { width: 100%; align-items: stretch; flex-direction: column; te
   .brand-box { justify-content: flex-end; gap: 7px; padding-left: 6px; }
   .top-actions { padding: 0; gap: 0; }
   .fz-btn { width: 42px; height: 42px; border: none; background: transparent; padding: 0; justify-content: center; }
-  .fz-btn :is(kbd, span), .badge-local, .sb-item:nth-child(3) { display: none; }
+  .fz-btn :is(kbd, span), .badge-local span, .sb-item:nth-child(3) { display: none; }
+  .badge-local { justify-content: center; width: 38px; height: 42px; margin: 0; }
+  .badge-local svg { width: 20px; }
   .workspace { grid-template: minmax(0,1fr) auto auto minmax(0,44%) / minmax(0,1fr); }
   .workspace.is-home:not(.has-doc) { grid-template-rows: minmax(0,1fr); }
   .side { grid-area: 4 / 1; border: 0; border-top: 1px solid var(--line); padding-bottom: max(20px,env(safe-area-inset-bottom)); }

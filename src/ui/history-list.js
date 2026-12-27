@@ -64,6 +64,7 @@ export function createHistoryList({ onJump, onUndo, onRedo }) {
     if (open && !pop.contains(e.target) && !e.target.closest?.(".sb-hist")) close();
   }, true);
   document.addEventListener("keydown", (e) => {
+    if (e.isComposing || document.querySelector("dialog[open]")) return;
     if (open && e.key === "Escape") { e.stopPropagation(); close(); }
     // Alt+Z / Alt+Shift+Z：历史面板里的"上一步/下一步"，和主键盘的 Ctrl+Z 并存
     if (e.altKey && (e.key === "z" || e.key === "Z")) {

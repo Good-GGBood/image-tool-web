@@ -35,6 +35,7 @@ npm run preview -- --port 5261 --strictPort
 
 ```sh
 npm run check:studio -- 5261
+npm run check:storage -- 5261
 npm run sweep -- 5261
 npm run memcheck -- 5261 --rounds 4
 ```
@@ -42,6 +43,7 @@ npm run memcheck -- 5261 --rounds 4
 浏览器测试依赖已锁定的 playwright-core 和本机 Chrome / Chromium。若浏览器安装在非标准目录，请将环境变量 `CHROME_PATH` 设为其可执行文件路径，也可执行 `npx playwright-core install chromium`。测试使用临时浏览器上下文与合成数据，不需要上传个人图片。
 
 - `check:studio`：真实下载、解码并检查 PNG 像素，覆盖打码、旋转、切图、历史和移动抽屉。
+- `check:storage` 在隔离的浏览器环境验证 IndexedDB 存档、刷新恢复、暂停、删除和损坏数据恢复。
 - `sweep`：桌面空状态和窄屏双图逐项打开工具，检查面板、图标、报错与横向溢出。
 - `memcheck`：在生产构建上重复打开工具，查看 JS 堆、DOM 和监听器增量。不宜用开发模式的数字作比较。
 

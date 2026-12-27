@@ -12,7 +12,7 @@ export const UNNAMED = "编辑";
 
 /**
  * @param {number} limit
- * @returns {{push(value:any, label?:string, thumb?:string|null):boolean, undo():{value:any}|null, redo():{value:any}|null,
+ * @returns {{push(value:any, label?:string, thumb?:string|null|(()=>string|null)):boolean, undo():{value:any}|null, redo():{value:any}|null,
  *            goto(index:number):{value:any}|null,
  *            entries():{index:number,label:string,current:boolean,thumb:string|null}[],
  *            canUndo():boolean, canRedo():boolean, size():number, index():number,
@@ -36,11 +36,12 @@ export function createHistory(limit = LIMIT) {
    * 压一步。与当前状态相同则不压（拖滑杆会连发几十次，全压进去栈就废了）。
    * @param {any} value
    * @param {string} [label] 这一步叫什么（面板标题），只用于历史列表显示
-   * @param {string|null} [thumb] 缩略图 data URL，同样只给人看
+   * @param {string|null|(()=>string|null)} [thumb] 缩略图 data URL，或仅新增历史时调用的生成函数
    */
   function push(value, label = UNNAMED, thumb = null) {
     const k = key(value);
     if (at >= 0 && key(stack[at].value) === k) return false;
+    if (typeof thumb === "function") thumb = thumb();
     // 撤销到中间再改：把"未来"砍掉，否则新状态会接在旧分支后面
     stack = stack.slice(0, at + 1);
     stack.push({ value, label: label || UNNAMED, thumb: thumb || null });

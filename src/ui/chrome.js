@@ -22,12 +22,59 @@ function setTheme(theme) {
   try { localStorage.setItem(THEME_KEY, theme); } catch { /* 本次生效 */ }
 }
 
-/** 「本地处理 · 不上传」徽标，交给功能区自己插到右上角。 */
-export function localBadge() {
-  return el("span.badge-local", {
-    title: "所有处理都在这个浏览器里完成，图片不会发到任何服务器",
-    html: icon("safe") + "本地处理 · 不上传",
+/** 存档开关和删除分开，方便在打开敏感图片之前暂停写入。 */
+export function localBadge(ws) {
+  const key = "imgtool-autosave";
+  const enabled = el("input", { type: "checkbox", "aria-describedby": "save-note" });
+  const note = el("p", { role: "status" });
+  const label = el("span");
+  const button = el("button.badge-local", {
+    type: "button", "aria-haspopup": "dialog", html: icon("safe"),
+  }, label);
+  const remove = el("button.btn.btn-ghost", { type: "button", text: "删除本机存档" });
+  const dialog = el("dialog.key-help.storage-settings", { "aria-labelledby": "storage-title" },
+    el("div.key-head", {}, el("h2#storage-title", { text: "本机存档" }),
+      el("button.icon-btn", { type: "button", "aria-label": "关闭", html: icon("close"), onclick: () => dialog.close() })),
+    el("p", { text: "图片在浏览器里处理，不会上传。自动存档只保留最近编辑的一张原图和参数，包含打码前的内容。" }),
+    el("label.key-row", {}, enabled, "自动保存到本机"),
+    el("p#save-note", { text: "关闭后停止后续保存，已有存档仍可恢复。删除存档不会清空当前画布和撤销记录。" }),
+    remove, note,
+  );
+  document.body.append(dialog);
+  function sync(on) {
+    enabled.checked = on;
+    ws.setAutosave(on);
+    label.textContent = on ? "本地处理 · 不上传" : "自动存档已关";
+    button.title = "本机存档设置（自动存档已" + (on ? "开启" : "关闭") + "）";
+    button.setAttribute("aria-label", button.title);
+  }
+  let initial = true;
+  try { initial = localStorage.getItem(key) !== "off"; } catch { /* 仍可在当前页切换 */ }
+  sync(initial);
+  window.addEventListener("storage", e => {
+    if (e.key === key || e.key === null) sync(e.newValue !== "off");
   });
+  enabled.addEventListener("change", () => {
+    sync(enabled.checked);
+    note.textContent = enabled.checked ? "下次编辑时会自动保存。" : "已关闭自动存档。";
+    try { localStorage.setItem(key, enabled.checked ? "on" : "off"); }
+    catch { note.textContent += "此设置仅对当前页面生效。"; }
+  });
+  remove.addEventListener("click", async () => {
+    if (!confirm("确定删除本机保存的原图和编辑参数？此操作无法撤销。")) return;
+    remove.disabled = true;
+    note.textContent = "正在删除…";
+    const ok = await ws.deleteAutosave();
+    remove.disabled = false;
+    note.textContent = ok
+      ? "本机存档已清除。" + (enabled.checked ? "下次编辑时会重新保存。" : "")
+      : "删除失败，请检查浏览器存储权限后重试。";
+  });
+  button.addEventListener("click", () => {
+    note.textContent = "";
+    dialog.showModal();
+  });
+  return button;
 }
 
 /** 明暗切换按钮，交给功能区自己插到右上角。 */

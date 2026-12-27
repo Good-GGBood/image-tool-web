@@ -28,6 +28,12 @@ function fakeTimer() {
   };
 }
 
+function deferred() {
+  let resolve;
+  const promise = new Promise(r => { resolve = r; });
+  return { promise, resolve };
+}
+
 function memStore() {
   const mem = { value: null, puts: 0, dels: 0 };
   return {
@@ -161,4 +167,75 @@ test("discard 之后不再写，但 resume 能重新打开", async () => {
   timer.runAll();
   await new Promise((r) => setImmediate(r));
   assert.deepEqual(store.mem.value, { a: 3 });
+});
+
+test("flush 等到正在写的和最后一次编辑都落盘", async () => {
+  const store = memStore();
+  const timer = fakeTimer();
+  const gate = deferred();
+  const auto = createAutosave({ ...store, timer, put: async v => {
+    await gate.promise;
+    await store.put(v);
+  } });
+  auto.touch(1);
+  timer.runAll();
+  auto.touch(2);
+  let finished = false;
+  const saved = auto.flush().then(() => { finished = true; });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(finished, false);
+  gate.resolve();
+  await saved;
+  assert.equal(store.mem.value, 2);
+  assert.equal(store.mem.puts, 2);
+  assert.equal(timer.size, 0);
+});
+
+test("删除排在旧写入之后，快速恢复编辑时新写入排在删除之后", async () => {
+  const timer = fakeTimer();
+  const gate = deferred();
+  const events = [];
+  const auto = createAutosave({
+    timer,
+    put: async v => { await gate.promise; events.push(v); },
+    del: async () => { events.push("删除"); },
+  });
+  auto.touch("旧");
+  timer.runAll();
+  auto.touch("未提交");
+  const cleared = auto.discard();
+  auto.resume();
+  auto.touch("新");
+  const saved = auto.flush();
+  gate.resolve();
+  await Promise.all([cleared, saved]);
+  assert.deepEqual(events, ["旧", "删除", "新"]);
+  assert.equal(await cleared, true);
+});
+
+test("删除失败明确返回 false，报告操作类型", async () => {
+  const errors = [];
+  const auto = createAutosave({
+    del: async () => { throw new Error("blocked"); },
+    onError: (err, op) => errors.push([err.message, op]),
+  });
+  assert.equal(await auto.discard(), false);
+  assert.deepEqual(errors, [["blocked", "delete"]]);
+});
+
+test("暂停撤回待写入的内容，已有存档保留", async () => {
+  const store = memStore();
+  const timer = fakeTimer();
+  const auto = createAutosave({ ...store, timer });
+  store.mem.value = "之前的存档";
+  auto.touch("待写");
+  auto.pause();
+  assert.equal(timer.size, 0);
+  auto.touch("暂停时的编辑");
+  await auto.flush();
+  assert.equal(await auto.restore(), "之前的存档");
+  auto.resume();
+  auto.touch("重新开之后");
+  await auto.flush();
+  assert.equal(await auto.restore(), "重新开之后");
 });

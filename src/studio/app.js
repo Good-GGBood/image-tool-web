@@ -742,7 +742,7 @@ function boot() {
     },
     onTab: (key) => ribbon.setTab(key),
     onCommand: openPanel,
-    actions: [search.button, localBadge(), keyboardHelp(ws.pick), themeButton()],
+    actions: [search.button, localBadge(ws), keyboardHelp(ws.pick), themeButton()],
   });
 
   // 图标仍单独分包，常用页也会用到其他分区的快捷方式。

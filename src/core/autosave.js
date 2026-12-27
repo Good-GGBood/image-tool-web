@@ -14,7 +14,7 @@
  *   get: () => Promise<any>,
  *   del: () => Promise<void>,
  *   delay?: number,
- *   onError?: (err:unknown) => void,
+ *   onError?: (err:unknown, operation:"put"|"get"|"delete") => void,
  *   timer?: {set:(fn:()=>void, ms:number)=>any, clear:(h:any)=>void},
  * }} cfg
  */
@@ -23,27 +23,50 @@ export function createAutosave({ put, get, del, delay = 900, onError, timer } = 
   let handle = null;
   /** 待写的最新一份；写入进行中时新来的 touch 覆盖它 */
   let latest = null;
-  let writing = false;
+  let pending = null;
+  let generation = 0;
   let stopped = false;
 
-  function fail(err) {
-    try { onError?.(err); } catch { /* 报错本身出错就算了，别连锁 */ }
+  function fail(err, operation) {
+    try { onError?.(err, operation); } catch { /* 报错本身出错就算了，别连锁 */ }
   }
 
-  async function drain() {
-    if (writing || !latest) return;
-    writing = true;
-    const payload = latest;
+  // 删除也必须排队，否则旧 put 可能在 del 之后完成，导致存档再次出现。
+  function enqueue(job) {
+    const next = pending ? pending.then(job) : job();
+    pending = next;
+    next.then(() => { if (pending === next) pending = null; });
+    return next;
+  }
+
+  function cancelTimer() {
+    if (handle !== null) t.clear(handle);
+    handle = null;
+  }
+
+  function pause() {
+    stopped = true;
+    generation++;
     latest = null;
-    try {
-      await put(payload);
-    } catch (err) {
-      fail(err);
-    } finally {
-      writing = false;
-      // 写的这段时间又来了新的：接着写
-      if (latest && !stopped) drain();
-    }
+    cancelTimer();
+  }
+
+  function drain() {
+    if (latest === null) return pending ?? Promise.resolve();
+    const session = generation;
+    return enqueue(async () => {
+      // 写入期间允许合并新的编辑，但不能越过暂停或删除去取下一轮的数据。
+      while (session === generation && latest !== null) {
+        const payload = latest;
+        latest = null;
+        cancelTimer();
+        try {
+          await put(payload);
+        } catch (err) {
+          fail(err, "put");
+        }
+      }
+    });
   }
 
   return {
@@ -51,7 +74,7 @@ export function createAutosave({ put, get, del, delay = 900, onError, timer } = 
     touch(payload) {
       if (stopped) return;
       latest = payload;
-      if (handle) t.clear(handle);
+      cancelTimer();
       handle = t.set(() => {
         handle = null;
         drain();
@@ -59,7 +82,7 @@ export function createAutosave({ put, get, del, delay = 900, onError, timer } = 
     },
     /** 立刻写（导出前、切图前这类"现在就该落盘"的时刻） */
     async flush() {
-      if (handle) { t.clear(handle); handle = null; }
+      cancelTimer();
       await drain();
     },
     /** 读回来；读不到或坏掉都返回 null */
@@ -67,20 +90,23 @@ export function createAutosave({ put, get, del, delay = 900, onError, timer } = 
       try {
         return (await get()) ?? null;
       } catch (err) {
-        fail(err);
+        fail(err, "get");
         return null;
       }
     },
-    /** 用户说"丢掉"：清空存档，并且不再自动写（本次会话到此为止） */
-    async discard() {
-      stopped = true;
-      latest = null;
-      if (handle) { t.clear(handle); handle = null; }
-      try {
-        await del();
-      } catch (err) {
-        fail(err);
-      }
+    pause,
+    /** 暂停后删除，返回是否删除成功。 */
+    discard() {
+      pause();
+      return enqueue(async () => {
+        try {
+          await del();
+          return true;
+        } catch (err) {
+          fail(err, "delete");
+          return false;
+        }
+      });
     },
     /** 恢复编辑之后重新允许自动写 */
     resume() {
