@@ -7,7 +7,8 @@
 import { el } from "../../ui/dom.js";
 import { formatBytes } from "../../core/format.js";
 import { makeCanvas, ctx2d } from "../../core/encode.js";
-import { decodeImage, releaseSource } from "../../core/decode.js";
+import { releaseSource } from "../../core/decode.js";
+import { createImagePicker } from "../../core/image-import.js";
 import { MODES, readRef, isIdentity, normalize } from "../../core/colormatch.js";
 import { field, group, chips, slider, formatSeg, primaryBtn, ghostBtn, statRow, hint } from "../controls.js";
 
@@ -29,6 +30,7 @@ export function colormatchPanel(ws) {
       const stats = el("div.stats");
       const thumb = el("canvas.thumb-pic", { width: THUMB, height: THUMB_H });
       const thumbLine = el("div.hint", { text: "还没选参考图" });
+      const picker = createImagePicker();
       const pick = el("input", { type: "file", accept: "image/*", hidden: true });
 
       const modeBox = chips(MODES, cm.mode, (key) => {
@@ -131,16 +133,20 @@ export function colormatchPanel(ws) {
         }
         ws.status.show("正在读参考图…");
         try {
-          const img = await decodeImage(file);
-          const work = makeCanvas(THUMB, THUMB_H);
-          const ctx = ctx2d(work);
-          // cover 铺满：取中间那块，统计的是画面而不是被拉伸变形后的东西
-          const k = Math.max(THUMB / img.width, THUMB_H / img.height);
-          const dw = img.width * k;
-          const dh = img.height * k;
-          ctx.drawImage(img.source, (THUMB - dw) / 2, (THUMB_H - dh) / 2, dw, dh);
-          const ref = readRef(ctx.getImageData(0, 0, THUMB, THUMB_H).data, THUMB, THUMB_H);
-          releaseSource(img.source);
+          const img = await picker.read(file);
+          if (!img) { ws.status.done(); return; }
+          let ref;
+          try {
+            const work = makeCanvas(THUMB, THUMB_H);
+            const ctx = ctx2d(work);
+            const k = Math.max(THUMB / img.width, THUMB_H / img.height);
+            const dw = img.width * k;
+            const dh = img.height * k;
+            ctx.drawImage(img.source, (THUMB - dw) / 2, (THUMB_H - dh) / 2, dw, dh);
+            ref = readRef(ctx.getImageData(0, 0, THUMB, THUMB_H).data, THUMB, THUMB_H);
+          } finally {
+            releaseSource(img.source);
+          }
           if (!ref) {
             ws.toast("这张图里没有能用的像素", { type: "error" });
             ws.status.error("参考图是空的");
@@ -166,7 +172,9 @@ export function colormatchPanel(ws) {
       });
 
       const pickBtn = ghostBtn("选参考图", () => pick.click());
+      pickBtn.disabled = !ws.doc;
       const clearBtn = ghostBtn("去掉参考图", () => {
+        picker.cancel();
         cm.ref = null;
         cm.strength = 0;
         refMeta = null;
@@ -216,6 +224,7 @@ export function colormatchPanel(ws) {
             hint("匹配只改颜色分布，不动构图与像素位置。想连构图一起照搬，用平台尺寸包或内容识别缩放。")),
         ],
         dispose() {
+          picker.cancel();
           off1();
           off2();
           off3();

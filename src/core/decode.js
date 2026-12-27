@@ -6,6 +6,14 @@
 /** 硬上限：超过则拒绝处理 */
 const HARD_MAX_PIXELS = 120e6;
 
+/** 某些系统只提供扩展名。只对缺失或通用 MIME 类型做兜底，最后仍以浏览器解码为准。 */
+export function isImageFile(file) {
+  const type = (file?.type || "").toLowerCase();
+  return type.startsWith("image/") ||
+    ((!type || type === "application/octet-stream") &&
+      /\.(?:jpe?g|jfif|png|apng|gif|webp|avif|bmp|svg|ico|heic|heif|tiff?)$/i.test(file?.name || ""));
+}
+
 function canUseBitmapOptions() {
   // Safari 15 之前的 createImageBitmap 不认 options 对象，会抛错
   if (typeof createImageBitmap !== "function") return false;
@@ -76,7 +84,12 @@ export async function decodeImage(blob) {
 
   const width = source.width || source.naturalWidth || 0;
   const height = source.height || source.naturalHeight || 0;
-  if (!width || !height) throw new Error("无法读取图片尺寸，文件可能已损坏");
+  try {
+    checkPixels(width, height);
+  } catch (error) {
+    releaseSource(source);
+    throw error;
+  }
 
   return { source, width, height };
 }
@@ -92,6 +105,9 @@ function megapixels(w, h) {
 }
 
 export function checkPixels(w, h) {
+  if (!Number.isSafeInteger(w) || !Number.isSafeInteger(h) || w < 1 || h < 1) {
+    throw new Error("无法读取图片尺寸，文件可能已损坏");
+  }
   const mp = megapixels(w, h);
   if (mp > HARD_MAX_PIXELS / 1e6) {
     throw new Error(`图片尺寸过大（${Math.round(mp)}MP），请先降到 ${HARD_MAX_PIXELS / 1e6}MP 以内`);

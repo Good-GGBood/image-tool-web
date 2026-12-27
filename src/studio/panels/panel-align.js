@@ -11,7 +11,8 @@
 import { el } from "../../ui/dom.js";
 import { baseName, formatBytes, stripExt } from "../../core/format.js";
 import { makeCanvas, ctx2d, encodeCanvas } from "../../core/encode.js";
-import { decodeImage, releaseSource } from "../../core/decode.js";
+import { releaseSource } from "../../core/decode.js";
+import { frameImport } from "../frame-import.js";
 import { MODES, mergeFrames } from "../../core/multiframe.js";
 import { DEFAULT as ALIGN_DEFAULT, alignFrames } from "../../core/align.js";
 import { currentCanvas, download } from "../workspace.js";
@@ -162,37 +163,20 @@ export function alignPanel(ws) {
   }
 
   function dropAll() {
+    cancelImports();
     for (const f of extras) if (f.owns) releaseSource(f.source);
     extras = [];
   }
 
-  pick.onchange = async () => {
-    const files = Array.from(pick.files ?? []);
-    pick.value = "";
-    if (!files.length) return;
-    ws.status.show(`正在读 ${files.length} 张…`);
-    let added = 0;
-    for (const file of files) {
-      if (extras.length >= MAX_FRAMES) {
-        ws.status.error(`最多堆 ${MAX_FRAMES} 张，多的没读`);
-        break;
-      }
-      if (file.size > MAX_BYTES) {
-        ws.status.error(`${file.name} 太大了，先缩一下`);
-        continue;
-      }
-      try {
-        const img = await decodeImage(file);
-        extras.push({ source: img.source, width: img.width, height: img.height, name: file.name, owns: true, doc: null });
-        added += 1;
-      } catch (err) {
-        ws.status.error(`读不了 ${file.name}：${err?.message ?? err}`);
-      }
-    }
-    if (added) ws.status.done(`已读入 ${added} 张`);
-    syncList();
-    paint();
-  };
+  const cancelImports = frameImport(ws, pick, {
+    maxBytes: MAX_BYTES,
+    remaining: () => MAX_FRAMES - extras.length,
+    append(images) {
+      extras.push(...images);
+      syncList();
+      paint();
+    },
+  });
 
   async function save() {
     if (!ws.doc || !extras.length) return;

@@ -8,7 +8,8 @@
 
 import { el } from "../ui/dom.js";
 import { toast, statusBar } from "../ui/toast.js";
-import { decodeImage, releaseSource, checkPixels } from "../core/decode.js";
+import { isImageFile, releaseSource } from "../core/decode.js";
+import { createImportQueue } from "../core/image-import.js";
 import { makeCanvas, ctx2d } from "../core/encode.js";
 import { createState, outputSize, fitPreview, paint, paintCheckerboard, rectToSource, sourceRectToOutput } from "../core/transform.js";
 import { exportImage, renderToCanvas, applyPixelEffects } from "../core/pipeline.js";
@@ -232,7 +233,7 @@ export function createWorkspace(host) {
   stage.append(statusHost);
   host.append(stage, statusbar, left, side);
 
-  const input = el("input", { type: "file", accept: "image/*", multiple: true, hidden: true });
+  const input = el("input", { type: "file", accept: "image/*,.avif,.apng,.webp,.heic,.heif", multiple: true, hidden: true });
   host.append(input);
 
   // ---------- 状态 ----------
@@ -1667,26 +1668,40 @@ duotonecurve: ws.duotonecurve && !isDuotoneCurveIdentity(ws.duotonecurve) ? ws.d
   ws.renderList = renderList;
 
   // ---------- 载入 ----------
-  ws.loadFiles = async (files) => {
-    const list = [...(files ?? [])].filter(Boolean);
-    if (!list.length) return [];
-    const bad = list.filter((f) => !/^image\//.test(f.type || ""));
-    if (bad.length === list.length) { toast("这不是图片文件", { type: "error" }); return []; }
-    if (bad.length) toast(`${bad.length} 个文件不是图片，已跳过`, { type: "error" });
+  const imports = createImportQueue();
+  const importText = el("span", { role: "status" });
+  const importBar = el("div.import-progress", { hidden: true }, importText,
+    el("button.btn.btn-ghost", { type: "button", text: "取消导入", onclick: cancelImports }));
+  stage.append(importBar);
 
-    const good = list.filter((f) => /^image\//.test(f.type || ""));
-    status.show(`正在解码 ${good.length} 张…`);
-    const added = [];
-    for (const file of good) {
-      try {
-        const { source, width, height } = await decodeImage(file);
-        checkPixels(width, height);
-        added.push({ file, source, width, height });
-      } catch (err) {
-        toast(`${file.name}：${err.message || err}`, { type: "error", ttl: 5000 });
-      }
+  function cancelImports() {
+    imports.cancel();
+    importBar.hidden = true;
+  }
+
+  ws.loadFiles = async (files) => {
+    const list = Array.from(files ?? []).filter(Boolean);
+    if (!list.length) return [];
+    const good = list.filter(isImageFile);
+    if (!good.length) { toast("这不是图片文件", { type: "error" }); return []; }
+    const skipped = list.length - good.length;
+    if (skipped) toast(skipped + " 个文件不是图片，已跳过", { type: "error" });
+
+    const errors = [];
+    const added = await imports.add(good, {
+      progress(index, total) {
+        importText.textContent = "正在解码 " + index + " / " + total;
+        importBar.hidden = false;
+      },
+      failed(file, error) { errors.push(file.name + "：" + (error.message || error)); },
+    });
+    if (!added) return []; // 已取消，后续批次可能已经开始。
+    importBar.hidden = true;
+    if (errors.length) {
+      const more = errors.length > 1 ? "，另有 " + (errors.length - 1) + " 张读取失败" : "";
+      toast(errors[0] + more, { type: "error", ttl: 5000 });
     }
-    if (!added.length) { status.error("没有可用的图片"); return []; }
+    if (!added.length) return [];
 
     const first = ws.docs.length;
     parkDoc(); // 新图会把当前这张挤下去，先把它的参数存好（以前这一步直接丢掉了）
@@ -1698,7 +1713,6 @@ duotonecurve: ws.duotonecurve && !isDuotoneCurveIdentity(ws.duotonecurve) ? ws.d
     renderList();
     ws.syncStatus();
     emit("load", { added, doc: ws.doc });
-    status.done(`载入 ${added.length} 张`);
     return added;
   };
   ws.load = (file) => ws.loadFiles([file]);
@@ -1758,6 +1772,7 @@ duotonecurve: ws.duotonecurve && !isDuotoneCurveIdentity(ws.duotonecurve) ? ws.d
   };
 
   ws.clearDocs = () => {
+    cancelImports();
     parkDoc();
     for (const d of ws.docs) releaseDoc(d);
     lastCopy = [];

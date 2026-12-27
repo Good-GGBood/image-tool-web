@@ -352,6 +352,13 @@ button.batch-row { width: 100%; align-items: stretch; flex-direction: column; te
 .doc-open:focus-visible, .doc-del:focus-visible { outline-offset: -2px; }
 #app .left .icon-btn { border: 1px dashed var(--line); flex: none; height: 44px; width: 44px; }
 .stage-status .statusbar { max-width: 94%; width: max-content; overflow-wrap: anywhere; }
+.import-progress:not([hidden]) {
+  position: absolute; z-index: 12; top: 12px; left: 50%; transform: translateX(-50%);
+  display: flex; align-items: center; gap: 12px; width: max-content; max-width: 94%;
+  padding: 6px 8px 6px 16px; background: var(--panel); color: var(--text);
+  border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); font-size: 13px;
+}
+.import-progress .btn { width: auto; }
 #stage .hist-pop { max-height: min(320px, calc(100% - 16px)); max-width: calc(100% - 16px); }
 #stage .restore-bar {
   width: min(520px, calc(100% - 24px));

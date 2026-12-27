@@ -9,7 +9,8 @@
 import { el } from "../../ui/dom.js";
 import { baseName, formatBytes, stripExt } from "../../core/format.js";
 import { makeCanvas, ctx2d, encodeCanvas } from "../../core/encode.js";
-import { decodeImage, releaseSource } from "../../core/decode.js";
+import { releaseSource } from "../../core/decode.js";
+import { createImagePicker } from "../../core/image-import.js";
 import {
   DEFAULT,
   MODES,
@@ -91,6 +92,7 @@ export function imgdiffPanel(ws) {
   let quality = 92;
   let last = { changed: 0, ratio: 0, peak: 0, box: null, shift: null, total: 0 };
 
+  const picker = createImagePicker();
   const pick = el("input", { type: "file", accept: "image/*", hidden: true });
   const pickBtn = ghostBtn("选另一张来比", () => pick.click());
   const list = el("div", { class: "hint" });
@@ -142,6 +144,7 @@ export function imgdiffPanel(ws) {
 
   const saveBtn = primaryBtn("导出差异图", save);
   const clearBtn = ghostBtn("清掉第二张", () => {
+    picker.cancel();
     if (other && other.owns) releaseSource(other.source);
     other = null;
     syncList();
@@ -250,7 +253,8 @@ export function imgdiffPanel(ws) {
     }
     ws.status.show(`正在读 ${file.name}…`);
     try {
-      const img = await decodeImage(file);
+      const img = await picker.read(file);
+      if (!img) { ws.status.done(); return; }
       if (other && other.owns) releaseSource(other.source);
       other = { source: img.source, width: img.width, height: img.height, name: file.name, owns: true };
       ws.status.done("第二张已就位");
@@ -329,6 +333,7 @@ export function imgdiffPanel(ws) {
           note,
         ],
         dispose() {
+          picker.cancel();
           offs.forEach((off) => off());
           if (other && other.owns) releaseSource(other.source);
           other = null;

@@ -9,7 +9,8 @@
 import { el } from "../../ui/dom.js";
 import { baseName, formatBytes, stripExt } from "../../core/format.js";
 import { makeCanvas, ctx2d, encodeCanvas } from "../../core/encode.js";
-import { decodeImage, releaseSource } from "../../core/decode.js";
+import { releaseSource } from "../../core/decode.js";
+import { createImagePicker } from "../../core/image-import.js";
 import { DEFAULT, MODES, autoGain, meanLuma, mergeFrames } from "../../core/multiframe.js";
 import { currentCanvas, download } from "../workspace.js";
 import { field, group, chips, seg, slider, formatSeg, primaryBtn, ghostBtn, statRow, hint } from "../controls.js";
@@ -43,6 +44,7 @@ export function multiframePanel(ws) {
   let autoShown = 1;
   let fmt = "jpeg";
 
+  const picker = createImagePicker();
   const pick = el("input", { type: "file", accept: "image/*", hidden: true });
   const pickBtn = ghostBtn("选第二张图", () => pick.click());
   let srcChips = el("div", { class: "chips" });
@@ -164,6 +166,7 @@ export function multiframePanel(ws) {
   }
 
   function dropFrame() {
+    picker.cancel();
     if (frame && ownsFrame) releaseSource(frame.source);
     frame = null;
     ownsFrame = false;
@@ -179,7 +182,8 @@ export function multiframePanel(ws) {
     }
     ws.status.show("正在读第二帧…");
     try {
-      const img = await decodeImage(file);
+      const img = await picker.read(file);
+      if (!img) { ws.status.done(); return; }
       dropFrame();
       frame = { source: img.source, width: img.width, height: img.height, name: file.name, doc: null };
       ownsFrame = true;

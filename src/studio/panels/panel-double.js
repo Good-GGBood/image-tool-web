@@ -8,7 +8,8 @@
 import { el } from "../../ui/dom.js";
 import { formatBytes } from "../../core/format.js";
 import { makeCanvas, ctx2d } from "../../core/encode.js";
-import { decodeImage, releaseSource } from "../../core/decode.js";
+import { releaseSource } from "../../core/decode.js";
+import { createImagePicker } from "../../core/image-import.js";
 import { DEFAULT, MODES, doubleExposure, layout, isIdentity, modeOf, normalize } from "../../core/doubleexposure.js";
 import { field, group, chips, seg, slider, formatSeg, primaryBtn, ghostBtn, statRow, hint } from "../controls.js";
 
@@ -89,6 +90,7 @@ export function doublePanel(ws) {
       const thumb = el("canvas.thumb-pic", { width: THUMB, height: THUMB_H });
       const thumbLine = el("div.hint", { text: dx.src ? "第二张已经就位" : "还没选第二张" });
 
+      const picker = createImagePicker();
       const pick = el("input", { type: "file", accept: "image/*", hidden: true });
 
       const modeBox = chips(MODES, dx.mode, (key) => {
@@ -204,7 +206,8 @@ export function doublePanel(ws) {
         }
         ws.status.show("正在读第二张…");
         try {
-          const img = await decodeImage(file);
+          const img = await picker.read(file);
+          if (!img) { ws.status.done(); return; }
           if (img.width * img.height > MAX_TOP) {
             releaseSource(img.source);
             ws.toast("这张图太大了，换一张小一点的", { type: "error" });
@@ -230,7 +233,9 @@ export function doublePanel(ws) {
       });
 
       const pickBtn = ghostBtn("选第二张图", () => pick.click());
+      pickBtn.disabled = !ws.doc;
       const clearBtn = ghostBtn("去掉第二张", () => {
+        picker.cancel();
         if (dx.src && dx.src !== ws.doc?.source) releaseSource(dx.src);
         dx.src = null;
         thumbLine.textContent = "还没选第二张";
@@ -297,6 +302,7 @@ export function doublePanel(ws) {
           group("带走", exportBtn, resetBtn),
         ],
         dispose() {
+          picker.cancel();
           off1();
           off2();
           off3();

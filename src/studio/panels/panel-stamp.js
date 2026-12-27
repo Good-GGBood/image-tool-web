@@ -2,7 +2,8 @@
 
 import { el } from "../../ui/dom.js";
 import { formatBytes } from "../../core/format.js";
-import { decodeImage, releaseSource } from "../../core/decode.js";
+import { releaseSource } from "../../core/decode.js";
+import { createImagePicker } from "../../core/image-import.js";
 import { PRESETS as STAMP_PRESETS, DEFAULT as STAMP_DEFAULT, stampSize } from "../../core/stamp.js";
 import { createExifPanel } from "../../ui/exif-panel.js";
 import { field, group, chips, slider, formatSeg, primaryBtn, ghostBtn, statRow, hint } from "../controls.js";
@@ -20,6 +21,7 @@ export function stampPanel(ws) {
       const info = el("div.stats");
       const exif = createExifPanel();
 
+      const picker = createImagePicker();
       const pick = el("input", { type: "file", accept: "image/*", hidden: true });
       const nameLine = el("div.hint", { text: mark.src ? "已经选好了" : "还没选 logo" });
 
@@ -96,7 +98,8 @@ export function stampPanel(ws) {
         }
         ws.status.show("正在读 logo…");
         try {
-          const img = await decodeImage(file);
+          const img = await picker.read(file);
+          if (!img) { ws.status.done(); return; }
           if (img.width * img.height > MAX_LOGO) {
             releaseSource(img.source);
             ws.toast("logo 这张图太大了，换一张小一点的", { type: "error" });
@@ -104,7 +107,7 @@ export function stampPanel(ws) {
             return;
           }
           // 换 logo 时把上一张放掉，ImageBitmap 不释放会一直占显存
-          if (mark.src && mark.src !== ws.doc.source) releaseSource(mark.src);
+          if (mark.src && mark.src !== ws.doc?.source) releaseSource(mark.src);
           mark.src = img.source;
           nameLine.textContent = `${file.name} · ${img.width} × ${img.height}`;
           ws.render();
@@ -119,7 +122,9 @@ export function stampPanel(ws) {
 
       pick.addEventListener("change", () => { load(pick.files[0]); pick.value = ""; });
       const pickBtn = ghostBtn("选一张 logo", () => pick.click());
+      pickBtn.disabled = !ws.doc;
       const clearBtn = ghostBtn("去掉 logo", () => {
+        picker.cancel();
         if (mark.src) releaseSource(mark.src);
         mark.src = null;
         nameLine.textContent = "还没选 logo";
@@ -158,6 +163,7 @@ export function stampPanel(ws) {
           group("尺寸", info, exportBtn),
         ],
         dispose() {
+          picker.cancel();
           offLoad();
           offSelect();
         },

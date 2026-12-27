@@ -8,7 +8,8 @@
 import { el } from "../../ui/dom.js";
 import { baseName, formatBytes, stripExt } from "../../core/format.js";
 import { makeCanvas, ctx2d, encodeCanvas } from "../../core/encode.js";
-import { decodeImage, releaseSource } from "../../core/decode.js";
+import { releaseSource } from "../../core/decode.js";
+import { frameImport } from "../frame-import.js";
 import { DEFAULT, focusStack } from "../../core/focusstack.js";
 import { currentCanvas, download } from "../workspace.js";
 import { field, group, slider, formatSeg, primaryBtn, ghostBtn, statRow, hint } from "../controls.js";
@@ -133,33 +134,19 @@ export function focusStackPanel(ws) {
   }
 
   function dropExtras() {
+    cancelImports();
     for (const f of extras) if (f.owns) releaseSource(f.source);
     extras = [];
   }
 
-  pick.onchange = async () => {
-    const files = [...(pick.files ?? [])];
-    pick.value = "";
-    if (!files.length) return;
-    ws.status.show("正在读这几帧…");
-    let added = 0;
-    for (const file of files) {
-      if (extras.length + 1 >= MAX_FRAMES) {
-        ws.status.error(`最多 ${MAX_FRAMES} 帧，多的先别加`);
-        break;
-      }
-      if (file.size > MAX_BYTES) continue;
-      try {
-        const img = await decodeImage(file);
-        extras.push({ source: img.source, width: img.width, height: img.height, name: file.name, owns: true });
-        added++;
-      } catch {
-        // 读不了就跳过，别因为这文件把整批废掉
-      }
-    }
-    ws.status.done(added ? `已加入 ${added} 帧` : "这几张都读不了");
-    paint();
-  };
+  const cancelImports = frameImport(ws, pick, {
+    maxBytes: MAX_BYTES,
+    remaining: () => MAX_FRAMES - 1 - extras.length,
+    append(images) {
+      extras.push(...images);
+      paint();
+    },
+  });
 
   async function save() {
     if (!ws.doc || extras.length < 1) return;

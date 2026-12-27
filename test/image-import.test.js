@@ -1,0 +1,107 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { setImmediate as tick } from "node:timers/promises";
+import { checkPixels, decodeImage, isImageFile } from "../src/core/decode.js";
+import { createImagePicker, createImportQueue } from "../src/core/image-import.js";
+
+function gate() {
+  let open;
+  const wait = new Promise(resolve => { open = resolve; });
+  return { open, wait };
+}
+
+test("缺失 MIME 时只接受常见图片后缀，保留浏览器标记的图片类型", () => {
+  assert.ok(isImageFile({ name: "test.JPEG" }));
+  assert.ok(isImageFile({ type: "application/octet-stream", name: "test.AVIF" }));
+  assert.ok(isImageFile({ type: "image/webp" }));
+  assert.ok(!isImageFile({ type: "text/plain", name: "test.png" }));
+  assert.ok(!isImageFile({ name: "a.png.txt" }));
+  assert.ok(!isImageFile({ name: "no-extension" }));
+});
+
+test("连续选择按提交顺序串行解码，错误不会丢掉同批的有效图", async () => {
+  const slow = gate();
+  const seen = [];
+  const failed = [];
+  const queue = createImportQueue(async file => {
+    seen.push(file);
+    if (file === "a") await slow.wait;
+    if (file === "bad") throw new Error("bad");
+    return { source: file };
+  });
+  const first = queue.add(["a", "bad", "b"], { failed: file => failed.push(file) });
+  const second = queue.add(["c"]);
+  await tick();
+  assert.deepEqual(seen, ["a"]);
+  slow.open();
+  assert.deepEqual((await first).map(item => item.source), ["a", "b"]);
+  assert.deepEqual((await second).map(item => item.source), ["c"]);
+  assert.deepEqual(failed, ["bad"]);
+  assert.deepEqual(seen, ["a", "bad", "b", "c"]);
+});
+
+test("取消时立即释放已有位图、清理迟到结果、跳过排队批次，之后可继续导入", async () => {
+  const slow = gate();
+  const seen = [], closed = [];
+  const queue = createImportQueue(async file => {
+    seen.push(file);
+    if (file === 2) await slow.wait;
+    return { source: { close: () => closed.push(file) } };
+  });
+  const first = queue.add([1, 2, 3]);
+  const second = queue.add([4]);
+  await tick();
+  queue.cancel();
+  assert.deepEqual(closed, [1]);
+  const next = queue.add([5]);
+  slow.open();
+  assert.equal(await first, null);
+  assert.equal(await second, null);
+  assert.equal((await next)[0].file, 5);
+  assert.deepEqual(seen, [1, 2, 5]);
+  assert.deepEqual(closed, [1, 2]);
+});
+
+test("堆栈按剩余帧位和单图大小过滤，过大文件不占帧位", async () => {
+  const queue = createImportQueue(file => ({ source: file.size }));
+  const skipped = [];
+  const images = await queue.add([10, 1, 2, 3].map(size => ({ size })), {
+    maxBytes: 5, remaining: () => 2, failed: file => skipped.push(file.size),
+  });
+  assert.deepEqual(images.map(item => item.source), [1, 2]);
+  assert.deepEqual(skipped, [10, 3]);
+});
+
+test("参考图连续替换只使用最后一次，关闭面板后迟到的位图会释放", async () => {
+  const slow = gate();
+  const closed = [];
+  const loader = createImagePicker(async file => {
+    if (file !== "new") await slow.wait;
+    return { source: { close: () => closed.push(file) }, name: file };
+  });
+  const old = loader.read("old");
+  assert.equal((await loader.read("new")).name, "new");
+  const abandoned = loader.read("other");
+  loader.cancel();
+  slow.open();
+  assert.equal(await old, null);
+  assert.equal(await abandoned, null);
+  assert.deepEqual(closed, ["old", "other"]);
+});
+
+test("过大、无效的位图会在解码层释放", async () => {
+  const original = globalThis.createImageBitmap;
+  const closed = [];
+  try {
+    for (const width of [0, 12001]) {
+      globalThis.createImageBitmap = async () => ({ width, height: 10000, close: () => closed.push(width) });
+      await assert.rejects(decodeImage(new Blob(["test"])), /尺寸/);
+    }
+    assert.deepEqual(closed, [0, 12001]);
+    assert.equal(checkPixels(12000, 10000), 120);
+    assert.throws(() => checkPixels(NaN, 20), /尺寸/);
+  } finally {
+    if (original === undefined) delete globalThis.createImageBitmap;
+    else globalThis.createImageBitmap = original;
+  }
+});
