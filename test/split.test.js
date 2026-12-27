@@ -59,6 +59,26 @@ test("非法尺寸返回空数组", () => {
   assert.deepEqual(computeSlices(100, -1), []);
 });
 
+test("极小图片按可用像素限制网格，切分线和整数边界相符", () => {
+  for (const w of [1, 2, 3, 5, 12]) for (const h of [1, 2, 4, 7, 13]) {
+    const parts = computeSlices(w, h, { cols: 3, rows: 5 });
+    const lines = splitLines(3, 5, w, h);
+    assert.equal(parts.length, Math.min(w, 3) * Math.min(h, 5));
+    assert.ok(parts.every(p => p.w >= 1 && p.h >= 1));
+    assert.equal(parts.reduce((a, s) => a + area(s), 0), w * h);
+    assert.deepEqual(lines.vertical, parts.filter(p => !p.row && p.col).map(p => p.x / w));
+    assert.deepEqual(lines.horizontal, parts.filter(p => p.row && !p.col).map(p => p.y / h));
+  }
+});
+
+test("超过 99 块时使用三位数编号，文件名字典序等于切图顺序", () => {
+  const parts = computeSlices(25, 35, { cols: 12, rows: 12 });
+  const names = parts.map(p => sliceName("p", p, 12, 12));
+  assert.equal(names[0], "p-001");
+  assert.equal(names.at(-1), "p-144");
+  assert.deepEqual(names, names.slice().sort());
+});
+
 test("切分线是归一化位置，供预览画线用", () => {
   const { vertical, horizontal } = splitLines(3, 2);
   assert.deepEqual(vertical, [1 / 3, 2 / 3]);

@@ -6,14 +6,14 @@ import { formatBytes, stripExt, baseName } from "../../core/format.js";
 import { createZip } from "../../core/zip.js";
 import { exportImage } from "../../core/pipeline.js";
 import { createPdfBlob, SIZES } from "../../core/pdf.js";
-import { DEFAULT as SPLIT_DEFAULT, PRESETS as SPLIT_PRESETS, clampCount, computeSlices, splitLines, sliceName } from "../../core/split.js";
+import { DEFAULT as SPLIT_DEFAULT, PRESETS as SPLIT_PRESETS, clampCount, sliceGrid, computeSlices, splitLines, sliceName } from "../../core/split.js";
 import { MODES, ALIGNS, FITS, DEFAULT as STITCH_DEFAULT, computeLayout, drawStitch } from "../../core/stitch.js";
-import { makeCanvas, ctx2d } from "../../core/encode.js";
-import { download } from "../workspace.js";
+import { makeCanvas, ctx2d, encodeCanvas, supportsFormat, EXT } from "../../core/encode.js";
+import { fitPreview, paintCheckerboard } from "../../core/transform.js";
 import { exportJob } from "../export-job.js";
 import { batchExport } from "../batch-export.js";
 import {
-  field, group, chips, seg, slider, formatSeg, primaryBtn, ghostBtn, statRow, hint, FORMAT_LABEL, targetSizeControl,
+  field, group, chips, seg, slider, formatSeg, statRow, hint, targetSizeControl,
 } from "../controls.js";
 
 const IMG_FORMATS = ["png", "jpeg", "webp", "gif"];
@@ -58,46 +58,62 @@ export function splitPanel(ws) {
         qualityField.hidden = f === "png" || f === "gif";
       });
 
+      function paintLines() {
+        if (ws.doc) overlay.paint(splitLines(opts.cols, opts.rows, ws.doc.width, ws.doc.height));
+      }
       function refresh() {
+        const w = ws.doc?.width ?? 12;
+        const h = ws.doc?.height ?? 12;
+        const grid = sliceGrid(w, h, opts);
+        cols.input.max = String(Math.min(12, w));
+        rows.input.max = String(Math.min(12, h));
+        cols.set(grid.cols);
+        rows.set(grid.rows);
+        presetBox.set(grid.cols + "x" + grid.rows);
         if (!ws.doc) { info.replaceChildren(statRow("提示", "先选一张图片")); overlay.clear(); return; }
-        overlay.paint(splitLines(opts.cols, opts.rows));
-        const slices = computeSlices(ws.doc.width, ws.doc.height, opts);
+        paintLines();
+        const slices = computeSlices(w, h, grid);
         const first = slices[0];
-        const uniform = slices.every((s) => s.w === first.w && s.h === first.h);
-        const box = first ? (uniform ? `${first.w} × ${first.h}` : `${first.w} × ${first.h} 附近`) : "—";
+        const uniform = slices.every(s => s.w === first.w && s.h === first.h);
+        const box = first.w + " × " + first.h + (uniform ? "" : " 附近");
         info.replaceChildren(
-          statRow("块数", `${slices.length} 块（${opts.cols} × ${opts.rows}）`),
+          statRow("块数", slices.length + " 块（" + grid.cols + " × " + grid.rows + "）"),
           statRow("每块尺寸", box),
-          statRow("原图", `${ws.doc.width} × ${ws.doc.height}`),
+          statRow("原图", w + " × " + h),
         );
+        if (grid.cols !== opts.cols || grid.rows !== opts.rows) info.append(statRow("提示", "已按像素数减少行列，避免空切片"));
       }
 
-      const exportBtn = primaryBtn("切开并下载 ZIP", async () => {
-        const doc = ws.doc;
-        if (!doc) { ws.toast("先选一张图片", { type: "error" }); return; }
-        ws.status.show(`正在切 ${opts.cols * opts.rows} 块…`);
-        try {
-          const slices = computeSlices(doc.width, doc.height, opts);
+      const job = exportJob(ws, {
+        title: "切开并下载 ZIP",
+        async execute({ signal, update }) {
+          const doc = ws.doc;
+          const grid = sliceGrid(doc.width, doc.height, opts);
+          const slices = computeSlices(doc.width, doc.height, grid);
           const base = stripExt(baseName(doc.file.name)) || "image";
+          const { format, quality } = opts;
           const entries = [];
-          for (const s of slices) {
-            const res = await exportImage(doc.source, { crop: { x: s.x, y: s.y, w: s.w, h: s.h }, rotate: 0, flipH: false, flipV: false, resize: null }, {
-              format: opts.format, quality: opts.quality,
-            });
-            entries.push({ name: `${sliceName(base, s, opts.cols)}.${res.ext}`, blob: res.blob });
+          for (const [i, s] of slices.entries()) {
+            signal.throwIfAborted();
+            update("正在切分第 " + (i + 1) + " / " + slices.length + " 块…");
+            const res = await exportImage(doc.source, {
+              crop: { x: s.x, y: s.y, w: s.w, h: s.h }, rotate: 0, flipH: false, flipV: false, resize: null,
+            }, { format, quality, signal });
+            entries.push({ name: sliceName(base, s, grid.cols, grid.rows) + "." + res.ext, blob: res.blob });
           }
-          const zip = await createZip(entries);
-          download(zip, `${base}-${opts.cols}x${opts.rows}.zip`);
-          ws.status.done(`已打包 ${entries.length} 块`);
-        } catch (err) {
-          ws.status.error(String(err.message || err));
-        }
+          update("正在打包…");
+          const blob = await createZip(entries, { signal });
+          return {
+            blob, name: base + "-" + grid.cols + "x" + grid.rows + ".zip",
+            note: "已打包 " + entries.length + " 块，共 " + formatBytes(blob.size),
+          };
+        },
       });
 
       const onLoad = () => { ws.setPreviewMode("full"); ws.showOverlay("split"); ws.render(); refresh(); };
       const offLoad = ws.on("load", onLoad);
       const offSelect = ws.on("select", onLoad);
-      const offPreview = ws.on("preview", () => { if (ws.doc) overlay.paint(splitLines(opts.cols, opts.rows)); });
+      const offPreview = ws.on("preview", paintLines);
 
       ws.setPreviewMode("full");
       ws.showOverlay("split");
@@ -109,9 +125,10 @@ export function splitPanel(ws) {
           group("预设", presetBox),
           group("行列", field("列数", cols.input, cols.out), field("行数", rows.input, rows.out)),
           group("输出格式", fmtSeg, qualityField),
-          group("尺寸", info, exportBtn),
+          group("尺寸", info, job.progress, job.button),
         ],
         dispose() {
+          job.dispose();
           offLoad();
           offSelect();
           offPreview();
@@ -146,7 +163,7 @@ export function stitchPanel(ws) {
       });
 
       const colsInput = el("input", {
-        type: "number", min: "1", max: "12", value: String(opts.cols),
+        type: "number", min: "1", max: "12", required: true, value: String(opts.cols),
         oninput: () => { opts.cols = Math.max(1, Math.min(12, Number(colsInput.value) || 2)); draw(); refresh(); },
       });
       const colsField = field("每行几张", colsInput);
@@ -178,20 +195,36 @@ export function stitchPanel(ws) {
       const qualityField = field("质量", q.input, q.out);
       qualityField.hidden = true;
 
+      const maxEdge = el("input", {
+        type: "number", min: 1, step: 1, placeholder: "留空保持拼接尺寸",
+        oninput: () => { draw(); refresh(); },
+      });
+      function output(layout) {
+        return fitPreview(layout.width, layout.height,
+          maxEdge.value && maxEdge.validity.valid ? maxEdge.valueAsNumber : Infinity);
+      }
+      function background() {
+        return opts.bg === "transparent" && opts.format === "jpeg" ? "#ffffff" : opts.bg;
+      }
       const fmtSeg = formatSeg(IMG_FORMATS, opts.format, (f) => {
         opts.format = f;
         qualityField.hidden = f === "png" || f === "gif";
+        draw();
+        refresh();
       });
 
       const bgBox = el("div.chips");
-      for (const c of ["#ffffff", "#000000", "#0a0c11"]) {
-        const b = el("button.chip.chip-color", {
-          type: "button", "aria-label": `背景 ${c}`, "aria-pressed": String(opts.bg === c), style: { background: c },
-        });
+      for (const c of ["#ffffff", "#000000", "#0a0c11", "transparent"]) {
+        const b = c === "transparent"
+          ? el("button.chip", { type: "button", text: "透明", "aria-pressed": "false" })
+          : el("button.chip.chip-color", {
+            type: "button", "aria-label": "背景 " + c, "aria-pressed": String(opts.bg === c), style: { background: c },
+          });
         b.addEventListener("click", () => {
           opts.bg = c;
           for (const n of bgBox.children) n.setAttribute("aria-pressed", String(n === b));
           draw();
+          refresh();
         });
         bgBox.append(b);
       }
@@ -202,22 +235,30 @@ export function stitchPanel(ws) {
         alignField.hidden = opts.mode === "grid";
       }
 
+      function paintLayout(ctx, docs, layout, w, h, bg) {
+        ctx.save();
+        ctx.scale(w / layout.width, h / layout.height);
+        drawStitch(ctx, docs.map(d => ({ image: d.source, ratio: 1 })), layout, 1, bg);
+        ctx.restore();
+      }
+
       function draw() {
-        const layout = computeLayout(ws.docs.map((d) => ({ width: d.width, height: d.height })), opts);
+        const layout = computeLayout(ws.docs, opts);
+        const size = output(layout);
         ws.drawCustom = () => {
           if (!ws.docs.length || !layout.cells.length) return;
           const boxW = Math.max(80, ws.stage.clientWidth - 40);
           const boxH = Math.max(80, ws.stage.clientHeight - 40);
-          const k = Math.min(1, boxW / layout.width, boxH / layout.height);
+          const k = Math.min(1, boxW / size.width, boxH / size.height);
           const c = ws.canvas;
-          c.width = Math.max(1, Math.round(layout.width * k));
-          c.height = Math.max(1, Math.round(layout.height * k));
-          c.style.width = `${c.width}px`;
-          c.style.height = `${c.height}px`;
+          c.width = Math.max(1, Math.round(size.width * k));
+          c.height = Math.max(1, Math.round(size.height * k));
+          c.style.width = c.width + "px";
+          c.style.height = c.height + "px";
           const ctx = c.getContext("2d");
-          ctx.clearRect(0, 0, c.width, c.height);
-          drawStitch(ctx, ws.docs.map((d) => ({ image: d.source, ratio: 1 })), layout, k, opts.bg);
-          ws.preview = { width: c.width, height: c.height, out: { width: layout.width, height: layout.height }, scale: k };
+          if (background() === "transparent") paintCheckerboard(ctx, c.width, c.height);
+          paintLayout(ctx, ws.docs, layout, c.width, c.height, background());
+          ws.preview = { width: c.width, height: c.height, out: { width: size.width, height: size.height }, scale: k };
         };
         ws.render();
         renderOrder();
@@ -255,31 +296,40 @@ export function stitchPanel(ws) {
           info.replaceChildren(statRow("提示", "先拖几张图片进来"));
           return;
         }
-        const mp = (layout.width * layout.height) / 1e6;
+        const size = output(layout);
+        const mp = size.width * size.height / 1e6;
         info.replaceChildren(
-          statRow("输出尺寸", `${layout.width} × ${layout.height}`),
-          statRow("拼入", `${ws.docs.length} 张`),
-          statRow("单块尺寸", layout.cells[0] ? `${layout.cells[0].w} × ${layout.cells[0].h}` : "—"),
-          statRow("总像素", `${mp.toFixed(1)} MP`),
+          statRow("输出尺寸", size.width + " × " + size.height),
+          statRow("拼入", ws.docs.length + " 张"),
+          statRow("总像素", mp.toFixed(1) + " MP"),
         );
+        if (size.scale < 1) info.append(statRow("缩放前", layout.width + " × " + layout.height));
+        if (mp > 40) info.append(statRow("提醒", "单张画布约占 " + formatBytes(size.width * size.height * 4) + "，可限制成品长边"));
+        if (opts.bg === "transparent" && opts.format === "jpeg") info.append(statRow("背景", "JPG 不支持透明，将使用白底"));
       }
 
-      const exportBtn = primaryBtn("拼接并下载", async () => {
-        if (!ws.docs.length) { ws.toast("先拖几张图片进来", { type: "error" }); return; }
-        const layout = computeLayout(ws.docs.map((d) => ({ width: d.width, height: d.height })), opts);
-        ws.status.show("正在拼接…");
-        try {
-          const out = makeCanvas(layout.width, layout.height);
-          drawStitch(ctx2d(out), ws.docs.map((d) => ({ image: d.source, ratio: 1 })), layout, 1, opts.bg);
-          const res = await exportImage(out, { crop: { x: 0, y: 0, w: layout.width, h: layout.height }, rotate: 0, flipH: false, flipV: false, resize: null }, {
-            format: opts.format, quality: opts.quality,
-          });
-          const base = stripExt(baseName(ws.docs[0].file.name)) || "image";
-          download(res.blob, `${base}-stitch.${res.ext}`);
-          ws.status.done(`已导出 ${formatBytes(res.blob.size)}`);
-        } catch (err) {
-          ws.status.error(String(err.message || err));
-        }
+      const job = exportJob(ws, {
+        title: "拼接并下载",
+        valid: () => maxEdge.reportValidity() && (opts.mode !== "grid" || colsInput.reportValidity()),
+        async execute({ docs, signal, update }) {
+          const layout = computeLayout(docs, opts);
+          const { width, height } = output(layout);
+          const { format, quality } = opts;
+          const bg = background();
+          const base = stripExt(baseName(docs[0].file.name)) || "image";
+          update("正在拼接…");
+          if (!(await supportsFormat(format))) throw new Error("当前浏览器不支持这个格式，请换一种格式");
+          signal.throwIfAborted();
+          // 直接在成品尺寸的画布上拼接，省去原尺寸中间图以及再走单图管线的一份画布。
+          const canvas = makeCanvas(width, height);
+          try {
+            paintLayout(ctx2d(canvas), docs, layout, width, height, bg);
+            const blob = await encodeCanvas(canvas, { format, quality });
+            return { blob, name: base + "-stitch." + EXT[format], note: "已导出 " + formatBytes(blob.size) };
+          } finally {
+            canvas.width = canvas.height = 1;
+          }
+        },
       });
 
       const onDocs = () => { draw(); refresh(); };
@@ -295,10 +345,11 @@ export function stitchPanel(ws) {
           group("顺序", hint("按这个顺序拼。↑ ↓ 调整位置。"), orderHost),
           group("拼接方式", modeSeg, colsField, fitField, field("间距", gap.input, gap.out), field("留白", pad.input, pad.out)),
           group("统一尺寸", sizeChips, alignField),
-          group("输出", fmtSeg, qualityField, field("背景", bgBox)),
-          group("尺寸", info, exportBtn),
+          group("输出", fmtSeg, qualityField, field("背景", bgBox), field("成品最大边长（像素）", maxEdge)),
+          group("尺寸", info, job.progress, job.button),
         ],
         dispose() {
+          job.dispose();
           offDocs();
           offLoad();
           ws.drawCustom = null;

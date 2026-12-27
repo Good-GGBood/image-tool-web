@@ -18,6 +18,14 @@ export function clampCount(n, fallback = 1) {
   return Math.max(1, Math.min(12, v));
 }
 
+/** 一块至少包含一个像素。面板、预览和文件名都采用实际列数与行数。 */
+export function sliceGrid(width, height, opts = {}) {
+  return {
+    cols: Math.min(width, clampCount(opts.cols ?? DEFAULT.cols)),
+    rows: Math.min(height, clampCount(opts.rows ?? DEFAULT.rows)),
+  };
+}
+
 /**
  * 切成 slices。
  * 用累计边界而不是 `i * (w / cols)`，这样除不尽时的余数会均匀摊到每块上，
@@ -25,9 +33,8 @@ export function clampCount(n, fallback = 1) {
  * @returns {{x:number,y:number,w:number,h:number,col:number,row:number}[]}
  */
 export function computeSlices(width, height, opts = {}) {
-  const cols = clampCount(opts.cols ?? DEFAULT.cols);
-  const rows = clampCount(opts.rows ?? DEFAULT.rows);
-  if (!(width > 0) || !(height > 0)) return [];
+  if (![width, height].every(n => Number.isSafeInteger(n) && n > 0)) return [];
+  const { cols, rows } = sliceGrid(width, height, opts);
 
   const xs = edges(width, cols);
   const ys = edges(height, rows);
@@ -52,18 +59,18 @@ function edges(total, count) {
 }
 
 /** 切分线的位置（0~1 归一化），预览层直接用百分比画 */
-export function splitLines(cols, rows) {
-  const c = clampCount(cols);
-  const r = clampCount(rows);
-  const vertical = [];
-  for (let i = 1; i < c; i++) vertical.push(i / c);
-  const horizontal = [];
-  for (let i = 1; i < r; i++) horizontal.push(i / r);
-  return { vertical, horizontal };
+export function splitLines(cols, rows, width, height) {
+  function boundaries(n, size) {
+    const count = clampCount(n);
+    const pixels = size ?? count;
+    return edges(pixels, Math.min(pixels, count)).slice(1, -1).map(x => x / pixels);
+  }
+  return { vertical: boundaries(cols, width), horizontal: boundaries(rows, height) };
 }
 
 /** 导出文件名：底名 + 位置编号，从 1 开始，按行优先 */
-export function sliceName(base, slice, cols) {
+export function sliceName(base, slice, cols, rows = 1) {
   const n = slice.row * clampCount(cols) + slice.col + 1;
-  return `${base}-${String(n).padStart(2, "0")}`;
+  const digits = clampCount(cols) * clampCount(rows) >= 100 ? 3 : 2;
+  return `${base}-${String(n).padStart(digits, "0")}`;
 }

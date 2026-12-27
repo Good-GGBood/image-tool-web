@@ -40,7 +40,7 @@ async function save(label, expectedName) {
   await download.delete();
   return bytes;
 }
-async function samplePng(bytes, points) {
+async function sampleImage(bytes, points) {
   return page.evaluate(async ([bytes, points]) => {
     const bitmap = await createImageBitmap(new Blob([new Uint8Array(bytes)]));
     try {
@@ -124,7 +124,7 @@ try {
   assert.ok(await side.getByLabel("中缝").isHidden());
   await button("PNG").click();
   const front = await save("导出印张", "red-1正.png");
-  const [pixel] = await samplePng(front, [[630, 295]]);
+  const [pixel] = await sampleImage(front, [[630, 295]]);
   assert.deepEqual(pixel, [255, 0, 0, 255]);
   console.log("装订印张按 A4 横向输出正反两面，双面模式用满纸张可用宽度");
 
@@ -145,13 +145,50 @@ try {
   const expected = [[255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255]];
   const resized = await save("压缩并下载", "strip-compressed.png");
   assert.deepEqual([resized.readUInt32BE(16), resized.readUInt32BE(20)], [1, 800]);
-  assert.deepEqual(await samplePng(resized, [[0, 24], [0, 400], [0, 775]]), expected);
+  assert.deepEqual(await sampleImage(resized, [[0, 24], [0, 400], [0, 775]]), expected);
   const pv = await page.locator("#stage canvas").first().evaluate(c => {
     const ctx = c.getContext("2d");
     return [c.clientWidth, ...[24, 400, 775].map(y => [...ctx.getImageData(0, y, 1, 1).data])];
   });
   assert.deepEqual(pv, [1, ...expected]);
   console.log("单像素宽长图缩小后的三段颜色、预览和实际下载一致");
+
+  await load("split", [await file("tiny.png", 1, 2, "#fff")]);
+  const split = "切开并下载 ZIP";
+  await side.getByText("2 块（1 × 2）").waitFor();
+  await cancel(split);
+  const zip = await save(split, "tiny-1x2.zip");
+  let at = 0;
+  for (const n of [1, 2]) {
+    assert.equal(zip.readUInt32LE(at), 0x04034b50);
+    const start = at + 30 + zip.readUInt16LE(at + 26);
+    assert.equal(zip.toString("utf8", at + 30, start), "tiny-0" + n + ".png");
+    assert.deepEqual([zip.readUInt32BE(start + 16), zip.readUInt32BE(start + 20)], [1, 1]);
+    at = start + zip.readUInt32LE(at + 18);
+  }
+  assert.equal(zip.readUInt32LE(at), 0x02014b50);
+  console.log("1 × 2 像素小图的九宫格自动缩到两块，编号、尺寸和取消均正常");
+
+  await load("stitch", [red, blue]);
+  const stitch = "拼接并下载";
+  await button("透明").click();
+  const limit = side.getByLabel("成品最大边长（像素）");
+  await limit.fill("36");
+  await side.getByText("24 × 36", { exact: true }).waitFor();
+  await cancel(stitch);
+  const joined = await save(stitch, "red-stitch.png");
+  assert.deepEqual([joined.readUInt32BE(16), joined.readUInt32BE(20)], [24, 36]);
+  assert.deepEqual(await sampleImage(joined, [[12, 6], [12, 24], [2, 24]]), [expected[0], expected[2], [0, 0, 0, 0]]);
+  await docs.first().focus();
+  await page.keyboard.press("Alt+End");
+  const reversed = await save(stitch, "blue-stitch.png");
+  assert.deepEqual(await sampleImage(reversed, [[12, 6], [12, 30]]), [expected[2], expected[0]]);
+  await button("JPG").click();
+  await side.getByText(/JPG 不支持透明/).waitFor();
+  const jpg = await save(stitch, "blue-stitch.jpg");
+  const [white] = await sampleImage(jpg, [[1, 12]]);
+  assert.ok(white.every(value => value > 225));
+  console.log("拼接的顺序、命名、成品长边、透明留白、JPEG 白底和取消通过");
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();
