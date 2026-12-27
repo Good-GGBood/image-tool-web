@@ -10,6 +10,7 @@ import { DEFAULT as SPLIT_DEFAULT, PRESETS as SPLIT_PRESETS, clampCount, compute
 import { MODES, ALIGNS, FITS, DEFAULT as STITCH_DEFAULT, computeLayout, drawStitch } from "../../core/stitch.js";
 import { makeCanvas, ctx2d } from "../../core/encode.js";
 import { download } from "../workspace.js";
+import { batchExport } from "../batch-export.js";
 import {
   field, group, chips, seg, slider, formatSeg, primaryBtn, ghostBtn, statRow, hint, FORMAT_LABEL, targetSizeControl,
 } from "../controls.js";
@@ -384,16 +385,15 @@ export function topdfPanel(ws) {
 export function batchPanel(ws) {
   return {
     title: "批量",
-    desc: "左边全部图片按同一套参数处理，打完包一个 ZIP。",
+    desc: "统一转格式、限制体积或等比缩小原图，按列表顺序打包。不会套用单图编辑。",
     build() {
       const opts = { format: "webp", quality: 0.8, target: null };
       const info = el("div.stats");
-      const progress = el("div.hint", { hidden: true });
-
       const fmtSeg = formatSeg(IMG_FORMATS, opts.format, (f) => {
         opts.format = f;
         qualityField.hidden = f === "png" || f === "gif";
         target.sync();
+        batch.previewName();
       });
 
       const q = slider({ min: 30, max: 95, value: 80, format: (v) => `${v}%`, onInput: (v) => { opts.quality = v / 100; } });
@@ -409,41 +409,7 @@ export function batchPanel(ws) {
         );
       }
 
-      const exportBtn = primaryBtn("全部处理并下载 ZIP", async () => {
-        if (!target.input.reportValidity()) return;
-        if (!ws.docs.length) { ws.toast("先拖几张图片进来", { type: "error" }); return; }
-        progress.hidden = false;
-        ws.status.show(`正在处理 ${ws.docs.length} 张…`);
-        try {
-          const entries = [];
-          const base = stripExt(baseName(ws.docs[0].file.name)) || "images";
-          const used = new Set();
-          let i = 0;
-          let missed = 0;
-          for (const d of ws.docs) {
-            i++;
-            progress.textContent = `第 ${i} / ${ws.docs.length} 张：${d.file.name}`;
-            const res = await exportImage(d.source, { crop: { x: 0, y: 0, w: d.width, h: d.height }, rotate: 0, flipH: false, flipV: false, resize: null }, {
-              format: opts.format, quality: opts.quality,
-              targetBytes: opts.target ?? null,
-            });
-            let name = `${stripExt(baseName(d.file.name)) || "image"}.${res.ext}`;
-            if (used.has(name)) name = `${stripExt(name)}-${i}.${res.ext}`;
-            used.add(name);
-            if (opts.target && !res.reached) missed++;
-            entries.push({ name, blob: res.blob });
-          }
-          const zip = await createZip(entries);
-          download(zip, `${base}-batch.zip`);
-          // 没压到目标也得说出来：不然用户以为 100kb 生效了，拿到的却是 400kb
-          ws.status.done(missed ? `已打包 ${entries.length} 张，${missed} 张没压到目标体积` : `已打包 ${entries.length} 张`);
-          progress.hidden = true;
-        } catch (err) {
-          ws.status.error(String(err.message || err));
-          progress.hidden = true;
-        }
-      });
-
+      const batch = batchExport(ws, { opts, target });
       const offDocs = ws.on("docs", refresh);
       const offLoad = ws.on("load", refresh);
       refresh();
@@ -452,9 +418,10 @@ export function batchPanel(ws) {
         nodes: [
           group("输出格式", fmtSeg, qualityField),
           group("目标体积", field("每张上限", target.input), target.note),
-          group("待处理", info, progress, exportBtn),
+          batch.settings,
+          group("待处理", info, batch.progress, batch.button),
         ],
-        dispose() { offDocs(); offLoad(); },
+        dispose() { batch.dispose(); offDocs(); offLoad(); },
       };
     },
   };

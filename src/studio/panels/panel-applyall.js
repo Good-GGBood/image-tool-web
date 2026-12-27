@@ -1,17 +1,15 @@
 // 「套用到全部」：把当前调好的效果，一次套到列表中的所有图片上，打包成一个 ZIP。
 //
 // 跟「批量」（panel-multi.js 的 batchPanel）不是一回事，这是这个面板存在的理由：
-//   批量       —— 只转格式、压体积，像素一个都不动。参数只有格式/质量/目标体积。
+//   批量       —— 只转格式、压体积、按最大边长等比缩小，不套用编辑效果。
 //   套用到全部 —— 把当前工作区里调好的那套东西（调色、曲线、锐化、各种效果、水印）
 //                 原样套到每一张上。参数就是你此刻看到的那张图的样子。
 
-import { createZip } from "../../core/zip.js";
-import { exportImage } from "../../core/pipeline.js";
-import { POSITION_BOUND, POSITION_LABELS, describeActive, overridesForAll, stateFor } from "../../core/applyall.js";
-import { stripExt, baseName } from "../../core/format.js";
-import { field, formatSeg, group, hint, primaryBtn, slider, statRow, targetSizeControl } from "../controls.js";
+import { POSITION_BOUND, POSITION_LABELS, describeActive } from "../../core/applyall.js";
+import { field, formatSeg, group, hint, slider, statRow, targetSizeControl } from "../controls.js";
+import { batchExport } from "../batch-export.js";
 import { el } from "../../ui/dom.js";
-import { download, effectDefaults, effectOptsOf } from "../workspace.js";
+import { effectDefaults } from "../workspace.js";
 
 export function applyAllPanel(ws) {
   return {
@@ -20,7 +18,6 @@ export function applyAllPanel(ws) {
     build() {
       const opts = { format: "webp", quality: 0.85, target: null };
       const info = el("div.stats");
-      const progress = el("div.hint", { hidden: true });
 
       const fmtHolder = el("div");
       const q = slider({
@@ -38,6 +35,7 @@ export function applyAllPanel(ws) {
           opts.format = f;
           qualityField.hidden = f === "png";
           target.sync();
+          batch.previewName();
         }),
       );
 
@@ -52,53 +50,8 @@ export function applyAllPanel(ws) {
         );
       }
 
-      const exportBtn = primaryBtn("套用到全部并下载 ZIP", async () => {
-        if (!target.input.reportValidity()) return;
-        if (!ws.docs.length) {
-          ws.toast("先拖几张图片进来");
-          return;
-        }
-        if (!describeActive(ws, effectDefaults()).labels.length) {
-          ws.toast("现在什么都没调，直接去「批量」面板转格式就行");
-          return;
-        }
-        progress.hidden = false;
-        ws.status.show(`正在套用 ${ws.docs.length} 张…`);
-        try {
-          // 效果参数只算一次：它们跟具体哪张图无关。位置类的一律 null。
-          const effectParams = effectOptsOf(ws, opts, overridesForAll());
-
-          const entries = [];
-          const base = stripExt(baseName(ws.docs[0].file.name)) || "images";
-          const used = new Set();
-          let i = 0;
-          let missed = 0;
-          for (const d of ws.docs) {
-            i += 1;
-            progress.textContent = `第 ${i} / ${ws.docs.length} 张：${d.file.name}`;
-            const state = stateFor(d, ws.state);
-            const res = await exportImage(d.source, state, {
-              ...effectParams,
-              format: opts.format,
-              quality: opts.quality,
-              targetBytes: opts.target ?? null,
-            });
-            let name = `${stripExt(baseName(d.file.name)) || "image"}.${res.ext}`;
-            if (used.has(name)) name = `${stripExt(name)}-${i}.${res.ext}`;
-            used.add(name);
-            if (opts.target && !res.reached) missed += 1;
-            entries.push({ name, blob: res.blob });
-          }
-          const zip = await createZip(entries);
-          download(zip, `${base}-applied.zip`);
-          ws.status.done(
-            missed ? `已套用并打包 ${entries.length} 张，${missed} 张没压到目标体积` : `已套用并打包 ${entries.length} 张`,
-          );
-          progress.hidden = true;
-        } catch (err) {
-          ws.status.error(String(err.message || err));
-          progress.hidden = true;
-        }
+      const batch = batchExport(ws, {
+        opts, target, canApply: () => describeActive(ws, effectDefaults()).labels.length > 0,
       });
 
       const offDocs = ws.on("docs", refresh);
@@ -122,9 +75,11 @@ export function applyAllPanel(ws) {
               `${POSITION_LABELS.join("、")} —— 这些存的是「这一张图上的位置」，换一张尺寸不同的图就落到别处了，所以不套。要的话单独处理那几张。`,
             ),
           ),
-          group("开始", progress, exportBtn),
+          batch.settings,
+          group("开始", batch.progress, batch.button),
         ],
         dispose() {
+          batch.dispose();
           offDocs();
           offLoad();
           offSelect();

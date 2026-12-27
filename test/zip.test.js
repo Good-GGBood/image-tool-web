@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createZip } from "../src/core/zip.js";
+import { createZip, zipNames } from "../src/core/zip.js";
 
 /** 从 ZIP 字节里把条目取回来（只支持 store 方法，够验证用） */
 async function unzipAll(blob) {
@@ -30,6 +30,8 @@ async function unzipAll(blob) {
 
     assert.equal(view.getUint32(localOffset, true), 0x04034b50, "local header 签名不对");
     const lNameLen = view.getUint16(localOffset + 26, true);
+    assert.equal(new TextDecoder().decode(buf.subarray(localOffset + 30, localOffset + 30 + lNameLen)), name);
+    assert.equal(view.getUint32(localOffset + 14, true), view.getUint32(p + 16, true));
     const lExtraLen = view.getUint16(localOffset + 28, true);
     const dataStart = localOffset + 30 + lNameLen + lExtraLen;
     const size = view.getUint32(localOffset + 18, true);
@@ -84,4 +86,40 @@ test("zip: 内容变化会改变 crc", async () => {
 test("zip: 声明为 application/zip", async () => {
   const zip = await createZip([{ name: "a.bin", blob: new Blob([new Uint8Array([1])]) }]);
   assert.equal(zip.type, "application/zip");
+});
+
+test("zip: 处理名字连环冲突、大小写、不同 Unicode 形式，保持字节和顺序", async () => {
+  const names = ["a.png", "a-2.png", "a-3.png", "a.png", "A.PNG", "é.png", "e\u0301.png"];
+  const result = await unzipAll(await createZip(names.map((name, i) => ({ name, blob: new Blob([String(i)]) }))));
+  assert.deepEqual(result.map(x => x.name), ["a.png", "a-2.png", "a-3.png", "a-4.png", "A-5.PNG", "é.png", "é-2.png"]);
+  result.forEach((entry, i) => assert.equal(new TextDecoder().decode(entry.bytes), String(i)));
+});
+
+test("zip: 平铺、处理不可用名称、按 UTF-8 字节缩短名字并保留后缀", () => {
+  const long = "🙂照片".repeat(60) + ".webp";
+  const names = zipNames(["dir/one.jpg", "dir\\two.jpg", "A:B*.jpg", "CON.png", "...", long, long]);
+  assert.deepEqual(names.slice(0, 5), ["one.jpg", "two.jpg", "A_B_.jpg", "_CON.png", "image"]);
+  assert.equal(new Set(names).size, names.length);
+  for (const name of names.slice(5)) {
+    assert.ok(new TextEncoder().encode(name).length <= 255);
+    assert.ok(name.endsWith(".webp"));
+    assert.ok(name.isWellFormed());
+  }
+});
+
+test("zip: 跨块 CRC32 与完整读入一致，不复制整份大文件", async () => {
+  const data = new Uint8Array(1024 * 1024 + 17).fill(65);
+  const blob = new Blob([data]);
+  blob.arrayBuffer = () => { throw new Error("不应一次读入整个文件"); };
+  const zip = await createZip([{ name: "data.bin", blob }]);
+  const bytes = new DataView(await zip.slice(0, 30).arrayBuffer());
+  // 用 zlib 独立计算的固定值，兼容尚未提供 zlib.crc32 的 Node 20。
+  assert.equal(bytes.getUint32(14, true), 0x3bf6c758);
+  assert.deepEqual((await unzipAll(zip))[0].bytes, data);
+});
+
+test("zip: 打包可以中止，过大时在读取之前拒绝", async () => {
+  await assert.rejects(createZip([], { signal: AbortSignal.abort() }), { name: "AbortError" });
+  await assert.rejects(createZip(new Array(0xffff)), /文件数/);
+  await assert.rejects(createZip([{ name: "huge", blob: { size: 0xffffffff - 32 } }]), /4 GiB/);
 });

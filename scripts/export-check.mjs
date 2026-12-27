@@ -13,6 +13,20 @@ const input = page.locator(".workspace > input[type=file]");
 const downloadButton = side.locator(".btn-primary");
 const act = text => side.getByText(text, { exact: true }).click();
 const target = side.locator("input[type=text]").first();
+function pngEntries(zip) {
+  const entries = [];
+  let p = 0;
+  while (zip.readUInt32LE(p) === 0x04034b50) {
+    const length = zip.readUInt16LE(p + 26);
+    const name = zip.toString("utf8", p + 30, p + 30 + length);
+    const start = p + 30 + length + zip.readUInt16LE(p + 28);
+    assert.equal(zip.toString("hex", start, start + 4), "89504e47");
+    entries.push([name, zip.readUInt32BE(start + 16), zip.readUInt32BE(start + 20)]);
+    p = start + zip.readUInt32LE(p + 18);
+  }
+  assert.equal(zip.readUInt32LE(p), 0x02014b50);
+  return entries;
+}
 async function download() {
   const pending = page.waitForEvent("download");
   await downloadButton.click();
@@ -59,6 +73,41 @@ try {
   assert.ok(await side.locator('input[type="range"]').first().isDisabled());
   await target.fill("");
   assert.ok(await side.locator('input[type="range"]').first().isEnabled());
+
+  await page.goto(studioUrl() + "?tool=batch");
+  await input.setInputFiles(["a.png", "a-3.png", "a.png", "A.PNG"].map(file));
+  await page.locator(".doc-open").nth(3).waitFor();
+  await act("PNG");
+  await side.getByLabel("最大边长（像素）").fill("48");
+  await target.fill("1 B");
+  let downloads = 0;
+  page.on("download", () => downloads++);
+  await downloadButton.evaluate(button => { button.click(); button.click(); });
+  await side.getByText(/已取消，未下载/).waitFor();
+  assert.equal(downloads, 0);
+  const batch = pngEntries(await download());
+  assert.deepEqual(batch, ["a.png", "a-3.png", "a-2.png", "A-4.png"].map(name => [name, 48, 30]));
+  await side.getByText(/4 张超过体积上限/).waitFor();
+  await side.getByLabel("统一编号前缀").fill("样图");
+  await side.getByLabel("最大边长（像素）").fill("256");
+  await target.fill("");
+  const numbered = pngEntries(await download());
+  assert.deepEqual(numbered, [1,2,3,4].map(i => ["样图-00" + i + ".png", 96, 60]));
+  assert.equal(downloads, 2);
+  console.log("ZIP 真实下载、取消、重名、编号、体积上限和等比缩小均通过");
+  async function tool(cmd) {
+    await page.keyboard.press("Control+k");
+    await page.locator(".fz-input").fill(cmd);
+    await page.locator('.fz-row[data-cmd="' + cmd + '"]').click();
+  }
+  await tool("crop");
+  await act("顺时针 90°");
+  await tool("applyall");
+  await act("PNG");
+  await side.getByLabel("统一编号前缀").fill("旋转");
+  const rotated = pngEntries(await download());
+  assert.deepEqual(rotated, [1, 2, 3, 4].map(i => ["旋转-00" + i + ".png", 60, 96]));
+  console.log("套用到全部的旋转尺寸与编号均通过");
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();
