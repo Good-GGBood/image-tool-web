@@ -32,10 +32,10 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/MIZAZA3/image-tool.git"
+    "url": "git+https://github.com/Good-GGBood/image-tool.git"
   },
   "bugs": {
-    "url": "https://github.com/MIZAZA3/image-tool/issues"
+    "url": "https://github.com/Good-GGBood/image-tool/issues"
   },
   "engines": {
     "node": "^20.19.0 || >=22.12.0"
