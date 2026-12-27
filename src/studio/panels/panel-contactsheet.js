@@ -9,7 +9,7 @@
 //
 // 它比别的多图工具多一件事：**写字**。所以它有字号、有编号、有多页。
 
-import { createPdf } from "../../core/pdf.js";
+import { createPdfBlob } from "../../core/pdf.js";
 import { encodeCanvas, makeCanvas, ctx2d } from "../../core/encode.js";
 import {
   DEFAULT,
@@ -29,9 +29,9 @@ import {
   planSheets,
 } from "../../core/contactsheet.js";
 import { formatBytes, stripExt, baseName } from "../../core/format.js";
-import { field, formatSeg, group, hint, primaryBtn, slider, chips, statRow } from "../controls.js";
+import { field, formatSeg, group, hint, primaryBtn, ghostBtn, slider, chips, statRow } from "../controls.js";
 import { el } from "../../ui/dom.js";
-import { download } from "../workspace.js";
+import { exportJob } from "../export-job.js";
 
 const CHIP_PAPERS = PAPERS.map(([k, label]) => [k, label]);
 const CHIP_ORDERS = ORDERS.map(([k, label]) => [k, label]);
@@ -47,6 +47,9 @@ export function contactSheetPanel(ws) {
       const info = el("div.stats");
       const preview = el("div.hint");
       const sheets = el("div.stats");
+      let page = 0;
+      const prev = ghostBtn("上一页", () => { page--; draw(); });
+      const next = ghostBtn("下一页", () => { page++; draw(); });
 
       const paperBox = chips(CHIP_PAPERS, opts.paper, (k) => {
         opts.paper = k;
@@ -155,7 +158,7 @@ export function contactSheetPanel(ws) {
       fmtHolder.append(
         formatSeg(["png", "jpeg", "pdf"], out.format, (f) => {
           out.format = f;
-          qualityField.hidden = f !== "jpeg";
+          qualityField.hidden = f === "png";
         }),
       );
       qualityField.hidden = true;
@@ -170,6 +173,10 @@ export function contactSheetPanel(ws) {
       function draw() {
         const plan = layout();
         const per = plan.perPage;
+        page = Math.max(0, Math.min(page, plan.pageCount - 1));
+        prev.hidden = next.hidden = plan.pageCount < 2;
+        prev.disabled = page === 0;
+        next.disabled = page >= plan.pageCount - 1;
         if (!ws.docs.length) {
           info.replaceChildren(statRow("提示", "先拖几张图片进来"));
           sheets.replaceChildren();
@@ -193,15 +200,13 @@ export function contactSheetPanel(ws) {
           ),
           statRow("字号", opts.label !== "none" && cell.fontSize > 0 ? `${cell.fontSize.toFixed(1)} mm` : "不写字"),
         );
-        preview.textContent =
-          plan.pageCount > 1
-            ? `要 ${plan.pageCount} 页。导出 PNG 只出第 1 页，选 PDF 才能拿到全部。`
-            : "";
+        preview.textContent = plan.pageCount > 1
+          ? "第 " + (page + 1) + " / " + plan.pageCount + " 页。图片导出当前页，PDF 包含全部页面。"
+          : "";
 
-        // 预览画第 1 页
         ws.drawCustom = () => {
-          const first = plan.pages[0];
-          if (!first) return;
+          const cells = plan.pages[page];
+          if (!cells) return;
           const fullW = mmToPx(plan.sheet.w, opts.dpi);
           const fullH = mmToPx(plan.sheet.h, opts.dpi);
           const boxW = Math.max(80, ws.stage.clientWidth - 40);
@@ -214,77 +219,62 @@ export function contactSheetPanel(ws) {
           c.style.height = `${c.height}px`;
           const ctx = c.getContext("2d");
           ctx.clearRect(0, 0, c.width, c.height);
-          // 用低 dpi 画预览：高 dpi 下每帧要画几十张大图，拖动滑杆会卡
-          const previewDpi = Math.min(opts.dpi, Math.round(96 / Math.max(k, 1e-6)));
-          paintSheet(ctx, first, plan, { ...opts, dpi: previewDpi }, {
+          // 以实际导出的页面坐标绘制，缩放到预览范围，避免高 DPI 时纸张右侧和底部被裁掉。
+          ctx.save();
+          ctx.scale(c.width / fullW, c.height / fullH);
+          paintSheet(ctx, cells, plan, opts, {
             images: ws.docs.map((d) => d.source),
             drawImage: (cx, src, x, y, w, h) => {
               cx.drawImage(src, x, y, w, h);
             },
           });
+          ctx.restore();
           ws.preview = { width: c.width, height: c.height, out: { width: fullW, height: fullH }, scale: k };
         };
         ws.render();
       }
 
       /** 真正按导出尺寸画一页（预览是缩过的，导出必须原尺寸）。 */
-      function renderPage(plan, index) {
-        const w = mmToPx(plan.sheet.w, opts.dpi);
-        const h = mmToPx(plan.sheet.h, opts.dpi);
-        const canvas = makeCanvas(w, h);
-        paintSheet(ctx2d(canvas), plan.pages[index] ?? [], plan, opts, {
-          images: ws.docs.map((d) => d.source),
-          drawImage: (cx, src, x, y, ww, hh) => {
-            cx.drawImage(src, x, y, ww, hh);
-          },
-        });
-        return canvas;
-      }
-
-      const exportBtn = primaryBtn("导出联系表", async () => {
-        if (!ws.docs.length) {
-          ws.toast("先拖几张图片进来");
-          return;
-        }
-        const plan = layout();
-        if (!plan.pageCount) {
-          ws.toast("这张表是空的");
-          return;
-        }
-        const base = stripExt(baseName(ws.docs[0].file.name)) || "sheet";
-        ws.status.show(`正在出 ${plan.pageCount} 页…`);
-        try {
-          if (out.format === "pdf") {
-            // createPdf 收的是「每页一段 JPEG 字节 + 像素尺寸」，不是 canvas ——
-            // 所以每页先编码成 JPEG 再塞进去。quality 用 0.92：纸上文字要够清楚。
-            const pages = [];
-            for (let i = 0; i < plan.pageCount; i++) {
-              const canvas = renderPage(plan, i);
-              const blob = await encodeCanvas(canvas, { format: "jpeg", quality: 0.92, background: opts.bg });
-              pages.push({
-                jpeg: new Uint8Array(await blob.arrayBuffer()),
-                width: canvas.width,
-                height: canvas.height,
-              });
+      const job = exportJob(ws, {
+        title: "导出联系表",
+        async execute({ docs, signal, update }) {
+          const plan = layout();
+          if (!plan.pageCount) throw new Error("这张表是空的");
+          const settings = { ...opts };
+          const { format, quality } = out;
+          const base = (stripExt(baseName(docs[0].file.name)) || "sheet") + "-sheet";
+          const w = mmToPx(plan.sheet.w, settings.dpi);
+          const h = mmToPx(plan.sheet.h, settings.dpi);
+          const images = docs.map(d => d.source);
+          const canvas = makeCanvas(w, h);
+          const ctx = ctx2d(canvas);
+          const paint = { images, drawImage: (cx, src, x, y, ww, hh) => cx.drawImage(src, x, y, ww, hh) };
+          try {
+            if (format === "pdf") {
+              const pages = [];
+              for (const [i, cells] of plan.pages.entries()) {
+                signal.throwIfAborted();
+                update("正在生成第 " + (i + 1) + " / " + plan.pageCount + " 页…");
+                paintSheet(ctx, cells, plan, settings, paint);
+                const jpeg = await encodeCanvas(canvas, { format: "jpeg", quality, background: settings.bg });
+                pages.push({ jpeg, width: w, height: h });
+              }
+              signal.throwIfAborted();
+              const blob = createPdfBlob(pages, { sheet: plan.sheet, title: base });
+              return { blob, name: base + ".pdf", note: "已导出 " + plan.pageCount + " 页，共 " + formatBytes(blob.size) };
             }
-            const bytes = createPdf(pages, { size: "auto", margin: 0, title: `${base}-sheet` });
-            const blob = new Blob([bytes], { type: "application/pdf" });
-            download(blob, `${base}-sheet.pdf`);
-            ws.status.done(`已导出 ${plan.pageCount} 页，${formatBytes(blob.size)}`);
-          } else {
-            // PNG/JPEG 只出第 1 页 —— 多页时明确说出来，别让人以为拿到全部
-            const canvas = renderPage(plan, 0);
-            const blob = await encodeCanvas(canvas, { format: out.format, quality: out.quality });
-            download(blob, `${base}-sheet.${out.format === "jpeg" ? "jpg" : "png"}`);
-            ws.status.done(
-              plan.pageCount > 1
-                ? `已导出第 1 页（共 ${plan.pageCount} 页，要全部请选 PDF），${formatBytes(blob.size)}`
-                : `已导出 ${formatBytes(blob.size)}`,
-            );
+            const index = page;
+            paintSheet(ctx, plan.pages[index], plan, settings, paint);
+            const blob = await encodeCanvas(canvas, { format, quality });
+            const suffix = plan.pageCount > 1 ? "-" + (index + 1) : "";
+            return {
+              blob, name: base + suffix + (format === "jpeg" ? ".jpg" : ".png"),
+              note: "已导出第 " + (index + 1) + " 页，共 " + formatBytes(blob.size),
+            };
+          } finally {
+            canvas.width = canvas.height = 1;
           }
-        } catch (err) {
-          ws.status.error(String(err.message || err));
-        }
+        },
       });
 
       const onDocs = () => {
@@ -306,10 +296,11 @@ export function contactSheetPanel(ws) {
             hint("编号补到三位，100 张时第 7 张是 007 —— 不补的话按名字排序会跑到 10 后面。"),
           ),
           group("外观", field("分辨率", dpi.input, dpi.out), frameBtn, sheets),
-          group("概况", info, preview),
-          group("导出", fmtHolder, qualityField, exportBtn),
+          group("概况", info, preview, prev, next),
+          group("导出", fmtHolder, qualityField, job.progress, job.button),
         ],
         dispose() {
+          job.dispose();
           offDocs();
           offLoad();
           ws.drawCustom = null;

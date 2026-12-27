@@ -1,10 +1,11 @@
-import { chips, field, formatSeg, ghostBtn, group, hint, primaryBtn, seg, slider, statRow } from "../controls.js";
+import { chips, field, formatSeg, ghostBtn, group, hint, seg, slider, statRow } from "../controls.js";
 import { el } from "../../ui/dom.js";
 import { stripExt, baseName } from "../../core/format.js";
 import {
   BINDINGS,
   DEFAULT,
   FLIPS,
+  MAX_PAGES,
   MODES,
   PAPERS,
   blankCount,
@@ -17,9 +18,9 @@ import {
   sheetSize,
   sideCount,
 } from "../../core/imposition.js";
-import { createPdf } from "../../core/pdf.js";
+import { createPdfBlob } from "../../core/pdf.js";
 import { makeCanvas, ctx2d, encodeCanvas } from "../../core/encode.js";
-import { download } from "../workspace.js";
+import { exportJob } from "../export-job.js";
 
 /**
  * 把一面印张画到 ctx 上。纯绘制，页序和几何全来自 planPrint。
@@ -273,9 +274,6 @@ export function impositionPanel(ws) {
         const outW = mmToPx(sheet.w, o.dpi);
         const outH = mmToPx(sheet.h, o.dpi);
 
-        // 页码没有 4 的倍数时提示要补白
-        const pad = n > 0 && o.mode === "booklet" ? (Math.ceil(n / 4) * 4 - n) : 0;
-
         previewNote.textContent = plan.length
           ? `第 ${Math.min(which, plan.length - 1) + 1} / ${plan.length} 面`
           : "还没有图";
@@ -290,11 +288,14 @@ export function impositionPanel(ws) {
           statRow("每页", pageSize ? `${pageSize.w.toFixed(1)} × ${pageSize.h.toFixed(1)} mm` : "—"),
           statRow("输出尺寸", `${outW} × ${outH} px（${o.dpi} dpi）`),
         ];
-        if (pad) rows.push(statRow("提示", `补 ${pad} 页到 4 的倍数`));
+        if (n > MAX_PAGES) {
+          previewNote.textContent = "仅预览前 " + MAX_PAGES + " 页。请分批导出，每批最多 " + MAX_PAGES + " 张。";
+        }
         info.replaceChildren(...rows);
 
         // 小册子才显示分叠与装订；单面时把它们藏掉
         sigField.hidden = o.mode !== "booklet";
+        gapField.hidden = o.mode !== "booklet";
         bindingField.hidden = o.mode !== "booklet";
         flipField.hidden = o.mode === "simplex";
       }
@@ -324,52 +325,47 @@ export function impositionPanel(ws) {
         refresh();
       });
 
-      const exportBtn = primaryBtn("导出印张", async () => {
-        if (!ws.docs.length) {
-          ws.toast("先拖几张图片进来", { type: "error" });
-          return;
-        }
-        const plan = currentPlan();
-        if (!plan.length) {
-          ws.toast("排不出印张，检查一下纸张和页边距", { type: "error" });
-          return;
-        }
-        const o = normalize(pc);
-        const sheet = sheetSize(o);
-        const W = mmToPx(sheet.w, o.dpi);
-        const H = mmToPx(sheet.h, o.dpi);
-        const images = ws.docs.map((d) => d.source);
-        const base = stripExt(baseName(ws.docs[0].file.name)) || "booklet";
-
-        ws.status.show(`正在合成 ${plan.length} 面…`);
-        try {
-          if (fmt === "pdf") {
-            const pages = [];
-            for (const side of plan) {
-              const c = makeCanvas(W, H);
-              const ctx = ctx2d(c);
-              // 导出不画参考线 —— 那是屏幕上的辅助
-              drawSide(ctx, side, images, o, W / sheet.w, sheet, false);
-              const blob = await encodeCanvas(c, { format: "jpeg", quality, background: o.back });
-              pages.push({ jpeg: new Uint8Array(await blob.arrayBuffer()), width: W, height: H });
+      const gapField = field("中缝", gap.input, gap.out);
+      const job = exportJob(ws, {
+        title: "导出印张",
+        maxDocs: MAX_PAGES,
+        async execute({ docs, signal, update }) {
+          const plan = currentPlan();
+          if (!plan.length) throw new Error("排不出印张，请检查纸张和页边距");
+          const o = normalize(pc);
+          const sheet = sheetSize(o);
+          const width = mmToPx(sheet.w, o.dpi);
+          const height = mmToPx(sheet.h, o.dpi);
+          const images = docs.map(d => d.source);
+          const base = stripExt(baseName(docs[0].file.name)) || "booklet";
+          const canvas = makeCanvas(width, height);
+          const ctx = ctx2d(canvas);
+          const drawPage = side => drawSide(ctx, side, images, o, width / sheet.w, sheet, false);
+          const jpegQuality = quality;
+          try {
+            if (fmt === "pdf") {
+              const pages = [];
+              for (const [i, side] of plan.entries()) {
+                signal.throwIfAborted();
+                update("正在合成第 " + (i + 1) + " / " + plan.length + " 面…");
+                ctx.clearRect(0, 0, width, height);
+                drawPage(side);
+                const jpeg = await encodeCanvas(canvas, { format: "jpeg", quality: jpegQuality, background: o.back });
+                pages.push({ jpeg, width, height });
+              }
+              signal.throwIfAborted();
+              const blob = createPdfBlob(pages, { sheet, title: base });
+              return { blob, name: base + "-装订.pdf", note: "已生成 " + pages.length + " 面 PDF" };
             }
-            const bytes = createPdf(pages, { size: "auto", margin: 0, title: base });
-            download(new Blob([bytes], { type: "application/pdf" }), `${base}-装订.pdf`);
-            ws.status.done(`已生成 ${pages.length} 面 PDF`);
-          } else {
-            // PNG 逐面下载：包成多个文件太吵，直接给第一面并提示
             const side = plan[Math.min(which, plan.length - 1)];
-            const c = makeCanvas(W, H);
-            const ctx = ctx2d(c);
-            drawSide(ctx, side, images, o, W / sheet.w, sheet, false);
-            const blob = await encodeCanvas(c, { format: "png", background: o.back });
-            const tag = `${side.sheet}${side.side === "front" ? "正" : "背"}`;
-            download(blob, `${base}-${tag}.png`);
-            ws.status.done(`已导出第 ${side.sheet} 张${side.side === "front" ? "正" : "背"}面`);
+            drawPage(side);
+            const blob = await encodeCanvas(canvas, { format: "png", background: o.back });
+            const tag = side.sheet + (side.side === "front" ? "正" : "背");
+            return { blob, name: base + "-" + tag + ".png", note: "已导出第 " + tag + " 面" };
+          } finally {
+            canvas.width = canvas.height = 1;
           }
-        } catch (err) {
-          ws.status.error(String(err.message || err));
-        }
+        },
       });
 
       function onDocs() {
@@ -387,7 +383,7 @@ export function impositionPanel(ws) {
       return {
         nodes: [
           group("装订方式", modeSeg, hint(NOTE)),
-          group("纸张", paperBox, field("页边距", margin.input, margin.out), field("中缝", gap.input, gap.out)),
+          group("纸张", paperBox, field("页边距", margin.input, margin.out), gapField),
           group(
             "分叠与翻面",
             sigField,
@@ -399,9 +395,10 @@ export function impositionPanel(ws) {
           group("预览", previewNote, prevBtn, nextBtn, guideBtn),
           group("输出", fmtSeg, qualityField, field("分辨率", dpi.input, dpi.out)),
           group("结果", info),
-          group("带走", exportBtn),
+          group("带走", job.progress, job.button),
         ],
         dispose() {
+          job.dispose();
           offDocs();
           offLoad();
           ws.drawCustom = null;

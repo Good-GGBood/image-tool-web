@@ -5,11 +5,12 @@ import { el } from "../../ui/dom.js";
 import { formatBytes, stripExt, baseName } from "../../core/format.js";
 import { createZip } from "../../core/zip.js";
 import { exportImage } from "../../core/pipeline.js";
-import { createPdf, SIZES } from "../../core/pdf.js";
+import { createPdfBlob, SIZES } from "../../core/pdf.js";
 import { DEFAULT as SPLIT_DEFAULT, PRESETS as SPLIT_PRESETS, clampCount, computeSlices, splitLines, sliceName } from "../../core/split.js";
 import { MODES, ALIGNS, FITS, DEFAULT as STITCH_DEFAULT, computeLayout, drawStitch } from "../../core/stitch.js";
 import { makeCanvas, ctx2d } from "../../core/encode.js";
 import { download } from "../workspace.js";
+import { exportJob } from "../export-job.js";
 import { batchExport } from "../batch-export.js";
 import {
   field, group, chips, seg, slider, formatSeg, primaryBtn, ghostBtn, statRow, hint, FORMAT_LABEL, targetSizeControl,
@@ -315,14 +316,21 @@ export function topdfPanel(ws) {
     title: "转 PDF",
     desc: "列表中每张图排成一页，顺序就是列表顺序。",
     build() {
-      const opts = { size: "auto", margin: 0, quality: 0.9 };
+      const opts = { size: "auto", orientation: "portrait", margin: 0, quality: 0.9 };
       const info = el("div.stats");
 
       const sizeChips = chips(SIZES.map((s) => [s.key, s.label]), "auto", (key) => {
         opts.size = key;
-        marginField.hidden = key === "auto";
+        marginField.hidden = directionField.hidden = key === "auto";
         refresh();
       });
+
+      const directions = [["portrait", "纵向"], ["landscape", "横向"], ["auto", "逐页自动"]];
+      const directionField = field("纸张方向", seg(directions, opts.orientation, key => {
+        opts.orientation = key;
+        refresh();
+      }));
+      directionField.hidden = true;
 
       const margin = slider({
         min: 0, max: 30, value: 0, format: (v) => `${v} mm`,
@@ -336,32 +344,29 @@ export function topdfPanel(ws) {
       function refresh() {
         info.replaceChildren(
           statRow("页数", `${ws.docs.length} 页`),
-          statRow("纸张", SIZES.find((s) => s.key === opts.size)?.label ?? "跟随图片"),
+          statRow("纸张", SIZES.find(s => s.key === opts.size)?.label ?? "跟随图片"),
+          ...(opts.size === "auto" ? [] : [statRow("方向", directions.find(([key]) => key === opts.orientation)[1])]),
         );
       }
 
-      const exportBtn = primaryBtn("合成 PDF 并下载", async () => {
-        if (!ws.docs.length) { ws.toast("先拖几张图片进来", { type: "error" }); return; }
-        ws.status.show(`正在转 ${ws.docs.length} 页…`);
-        try {
+      const job = exportJob(ws, {
+        title: "合成 PDF 并下载",
+        async execute({ docs, signal, update }) {
+          const { size, margin, orientation, quality } = opts;
+          const base = stripExt(baseName(docs[0].file.name)) || "images";
           const pages = [];
-          for (const d of ws.docs) {
-            const res = await exportImage(d.source, { crop: { x: 0, y: 0, w: d.width, h: d.height }, rotate: 0, flipH: false, flipV: false, resize: null }, {
-              format: "jpeg", quality: opts.quality,
-            });
-            pages.push({ jpeg: new Uint8Array(await res.blob.arrayBuffer()), width: res.width, height: res.height });
+          for (const [i, d] of docs.entries()) {
+            signal.throwIfAborted();
+            update("正在处理第 " + (i + 1) + " / " + docs.length + " 页…");
+            const { blob, width, height } = await exportImage(d.source, {
+              crop: { x: 0, y: 0, w: d.width, h: d.height }, rotate: 0, flipH: false, flipV: false, resize: null,
+            }, { format: "jpeg", quality, signal });
+            pages.push({ jpeg: blob, width, height });
           }
-          const bytes = createPdf(pages, {
-            size: opts.size,
-            margin: opts.margin,
-            title: stripExt(baseName(ws.docs[0].file.name)) || "images",
-          });
-          const base = stripExt(baseName(ws.docs[0].file.name)) || "images";
-          download(new Blob([bytes], { type: "application/pdf" }), `${base}.pdf`);
-          ws.status.done(`已生成 ${pages.length} 页 PDF`);
-        } catch (err) {
-          ws.status.error(String(err.message || err));
-        }
+          signal.throwIfAborted();
+          const blob = createPdfBlob(pages, { size, margin, orientation, title: base });
+          return { blob, name: base + ".pdf", note: "已生成 " + pages.length + " 页，共 " + formatBytes(blob.size) };
+        },
       });
 
       const offDocs = ws.on("docs", refresh);
@@ -370,11 +375,12 @@ export function topdfPanel(ws) {
 
       return {
         nodes: [
-          group("纸张", sizeChips, marginField),
+          group("纸张", sizeChips, directionField, marginField),
           group("质量", field("JPEG 质量", q.input, q.out)),
-          group("页数", info, exportBtn, hint("PDF 里塞的是 JPEG（DCTDecode），所以不会二次压缩原图。")),
+          group("页数", info, hint("每张原图会按所选质量转成 JPEG，透明处铺白底。PDF 直接嵌入这些 JPEG。"),
+            job.progress, job.button),
         ],
-        dispose() { offDocs(); offLoad(); },
+        dispose() { job.dispose(); offDocs(); offLoad(); },
       };
     },
   };

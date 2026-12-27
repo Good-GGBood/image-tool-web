@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createPdf, layout, countPdfPages, readStartXref, SIZES } from "../src/core/pdf.js";
+import { createPdf, createPdfBlob, layout, countPdfPages, readStartXref, SIZES } from "../src/core/pdf.js";
 
 const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0xff, 0xd9]);
 const text = (bytes) => {
@@ -81,6 +81,50 @@ test("空页列表直接报错", () => {
   assert.throws(() => createPdf([]), /没有可导出的图片/);
 });
 
+test("预排版 PDF 的物理尺寸独立于像素和打印分辨率", () => {
+  const sheet = { w: 210, h: 297 };
+  for (const dpi of [72, 150, 300]) {
+    const page = { jpeg: JPEG, width: Math.round(210 * dpi / 25.4), height: Math.round(297 * dpi / 25.4) };
+    const s = text(createPdf([page], { sheet }));
+    assert.ok(s.includes("/MediaBox [0 0 595.28 841.89]"));
+    assert.ok(s.includes("595.28 0 0 841.89 0 0 cm"));
+    assert.ok(s.includes("/Width " + page.width + " /Height " + page.height));
+  }
+  assert.throws(() => createPdf([{ jpeg: JPEG, width: 1, height: 2 }], { sheet: { w: 0, h: 1 } }), /纸张/);
+});
+
 test("尺寸预设覆盖跟随图片与三种纸张", () => {
   assert.deepEqual(SIZES.map((s) => s.key), ["auto", "a4", "a5", "letter"]);
+});
+
+test("逐页自动方向、固定方向与跟随图片的尺寸互不干扰", () => {
+  for (const size of ["a4", "a5", "letter"]) {
+    const portrait = layout(300, 500, size, 25, "auto");
+    const landscape = layout(500, 300, size, 25, "auto");
+    assert.equal(portrait.pageW, landscape.pageH);
+    assert.equal(portrait.pageH, landscape.pageW);
+    assert.equal(portrait.h, landscape.w);
+    assert.equal(portrait.w, landscape.h);
+    assert.ok(landscape.x >= 24.99 && landscape.y >= 24.99);
+    assert.equal(layout(300, 500, size, 0, "landscape").pageW, landscape.pageW);
+    assert.equal(layout(500, 300, size, 0, "portrait").pageW, portrait.pageW);
+  }
+  assert.deepEqual(layout(50, 80, "auto", 10, "landscape"), layout(50, 80));
+});
+
+test("Blob 封装的每一字节、各页方向、流长度和 xref 均与数组封装一致", async () => {
+  const pages = [{ jpeg: JPEG, width: 30, height: 20 }, { jpeg: JPEG, width: 20, height: 30 }];
+  const opts = { size: "a4", orientation: "auto", margin: 12 };
+  const blob = createPdfBlob(pages.map(p => ({ ...p, jpeg: new Blob([p.jpeg]) })), opts);
+  assert.equal(blob.type, "application/pdf");
+  const actual = new Uint8Array(await blob.arrayBuffer());
+  assert.deepEqual(actual, createPdf(pages, opts));
+  const s = text(actual);
+  assert.match(s, /MediaBox \[0 0 841.89 595.28\][\s\S]*MediaBox \[0 0 595.28 841.89\]/);
+  const xref = readStartXref(actual);
+  const lines = s.slice(xref).split("\n");
+  for (let i = 1; i <= 8; i++) {
+    const offset = Number(lines[i + 2].slice(0, 10));
+    assert.ok(s.startsWith(i + " 0 obj", offset));
+  }
 });

@@ -36,13 +36,14 @@ function build(parts) {
  * 算出图片在页面里的绘制矩形。
  * @returns {{pageW:number, pageH:number, x:number, y:number, w:number, h:number}}
  */
-export function layout(imgW, imgH, size = "auto", margin = 0) {
-  const box = PAGE_SIZES[size];
+export function layout(imgW, imgH, size = "auto", margin = 0, orientation = "portrait") {
+  const box = Object.hasOwn(PAGE_SIZES, size) && PAGE_SIZES[size];
   if (!box) {
     // 跟随图片：72dpi 直接把像素当点用
     return { pageW: imgW, pageH: imgH, x: 0, y: 0, w: imgW, h: imgH };
   }
-  const [pw, ph] = box;
+  const landscape = orientation === "landscape" || (orientation === "auto" && imgW > imgH);
+  const [pw, ph] = landscape ? [box[1], box[0]] : box;
   const m = Math.max(0, Math.min(margin, Math.min(pw, ph) / 3));
   const availW = pw - m * 2;
   const availH = ph - m * 2;
@@ -56,20 +57,40 @@ const n = (v) => (Math.round(v * 100) / 100).toString();
 
 /**
  * @param {{jpeg: Uint8Array, width: number, height: number}[]} pages
- * @param {{size?: string, margin?: number, title?: string}} opts
+ * @param {{size?: string, margin?: number, title?: string, orientation?: string, sheet?: {w:number,h:number}}} opts
  * @returns {Uint8Array}
  */
 export function createPdf(pages, opts = {}) {
-  const { size = "auto", margin = 0, title = "images" } = opts;
+  return build(pdfParts(pages, opts));
+}
+
+/** 浏览器保留每页 JPEG 的 Blob，不再为全部图片创建字节数组和等大的合并缓冲。 */
+export function createPdfBlob(pages, opts = {}) {
+  return new Blob(pdfParts(pages, opts), { type: "application/pdf" });
+}
+
+function pdfParts(pages, opts) {
+  const { size = "auto", margin = 0, title = "images", orientation = "portrait" } = opts;
   if (!pages.length) throw new Error("没有可导出的图片");
+
+  // 联系表和印张已经在图内排好页边距。用纸张毫米尺寸决定 PDF 点数，DPI 只改变嵌图分辨率。
+  let sheetBox;
+  if (opts.sheet) {
+    const { w, h } = opts.sheet;
+    if (![w, h].every(v => Number.isFinite(v) && v > 0)) throw new Error("纸张宽高必须为正数");
+    const pageW = w * 72 / 25.4;
+    const pageH = h * 72 / 25.4;
+    sheetBox = { pageW, pageH, x: 0, y: 0, w: pageW, h: pageH };
+  }
 
   const parts = [];
   const offsets = []; // offsets[objNum] = 字节偏移
   let cursor = 0;
 
-  const push = (u8) => {
-    parts.push(u8);
-    cursor += u8.length;
+  const push = (part) => {
+    parts.push(part);
+    cursor += part.size ?? part.length;
+    if (cursor > 9999999999) throw new Error("PDF 超出交叉引用表的大小上限，请分批导出");
   };
 
   // 对象号：1 目录，2 页面树，之后每页 3 个（页面 / 内容 / 图像）
@@ -98,7 +119,7 @@ export function createPdf(pages, opts = {}) {
     const pageNum = 3 + i * 3;
     const contentNum = pageNum + 1;
     const imageNum = pageNum + 2;
-    const box = layout(page.width, page.height, size, margin);
+    const box = sheetBox ?? layout(page.width, page.height, size, margin, orientation);
 
     startObj(pageNum);
     push(
@@ -121,7 +142,7 @@ export function createPdf(pages, opts = {}) {
     push(
       ascii(
         `<< /Type /XObject /Subtype /Image /Width ${page.width} /Height ${page.height} ` +
-          `/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${page.jpeg.length} >>\nstream\n`,
+          `/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${page.jpeg.size ?? page.jpeg.length} >>\nstream\n`,
       ),
     );
     push(page.jpeg);
@@ -151,7 +172,7 @@ ${xrefAt}
     ),
   );
 
-  return build(parts);
+  return parts;
 }
 
 /** 把字节按 ASCII 摊平成文本（非可打印字节换成空格），供测试与界面校验用 */

@@ -1,0 +1,128 @@
+// 仅使用合成图，读取真实下载的 PDF、拼接图和切片，不弹出打印界面。
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { launchBrowser, studioUrl } from "./browser.mjs";
+
+const browser = await launchBrowser();
+const page = await browser.newPage({ serviceWorkers: "block" });
+const errors = [];
+let downloads = 0;
+page.on("pageerror", e => errors.push(e.message));
+page.on("download", () => downloads++);
+page.setDefaultTimeout(6500);
+const side = page.locator(".side");
+const button = name => side.getByRole("button", { name, exact: true });
+const input = page.locator(".workspace > input[type=file]");
+const docs = page.locator(".doc-open");
+async function load(tool, files) {
+  await page.goto(studioUrl() + "?tool=" + tool);
+  await input.setInputFiles(files);
+  await docs.nth(files.length - 1).waitFor();
+}
+async function file(name, w, h, color) {
+  const data = await page.evaluate(([w, h, color]) => {
+    const canvas = document.createElement("canvas");
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = color;
+    ctx.fillRect(0, 0, w, h);
+    return canvas.toDataURL().split(",")[1];
+  }, [w, h, color]);
+  return { name, mimeType: "image/png", buffer: Buffer.from(data, "base64") };
+}
+async function save(label, expectedName) {
+  const pending = page.waitForEvent("download");
+  await button(label).click();
+  const download = await pending;
+  assert.equal(download.suggestedFilename(), expectedName);
+  const bytes = await readFile(await download.path());
+  await download.delete();
+  return bytes;
+}
+async function cancel(label) {
+  const before = downloads;
+  await button(label).evaluate(b => { b.click(); b.click(); });
+  await side.getByText("已取消，未下载文件。").waitFor();
+  assert.equal(downloads, before);
+}
+async function range(label, value) {
+  await side.getByLabel(label, { exact: true }).evaluate((el, value) => {
+    el.value = value;
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  }, value);
+}
+function checkPdf(bytes, sheets, sizes) {
+  const s = bytes.toString("latin1");
+  assert.ok(s.startsWith("%PDF-1.4"));
+  const xref = Number(s.match(/startxref\s+(\d+)/)[1]);
+  assert.equal(s.slice(xref, xref + 4), "xref");
+  const boxes = [...s.matchAll(/\/MediaBox \[0 0 ([\d.]+ [\d.]+)\]/g)].map(m => m[1]);
+  assert.deepEqual(boxes, sheets);
+  const images = [...s.matchAll(/\/Subtype \/Image \/Width (\d+) \/Height (\d+) .*?\/Length (\d+) >>\nstream\n/g)];
+  assert.deepEqual(images.map(m => [Number(m[1]), Number(m[2])]), sizes);
+  for (const m of images) {
+    const start = m.index + m[0].length;
+    const end = start + Number(m[3]);
+    assert.equal(bytes.readUInt16BE(start), 0xffd8);
+    assert.equal(bytes.readUInt16BE(end - 2), 0xffd9);
+    assert.ok(s.startsWith("\nendstream", end));
+  }
+}
+
+try {
+  const red = await file("red.png", 48, 24, "red");
+  const blue = await file("blue.png", 24, 48, "blue");
+  const portrait = "595.28 841.89";
+  const landscape = "841.89 595.28";
+  await load("topdf", [red, blue]);
+  await button("A4").click();
+  await button("逐页自动").click();
+  const pdf = "合成 PDF 并下载";
+  await cancel(pdf);
+  checkPdf(await save(pdf, "red.pdf"), [landscape, portrait], [[48, 24], [24, 48]]);
+  await docs.first().focus();
+  await page.keyboard.press("Alt+End");
+  checkPdf(await save(pdf, "blue.pdf"), [portrait, landscape], [[24, 48], [48, 24]]);
+  await button("横向").click();
+  checkPdf(await save(pdf, "blue.pdf"), [landscape, landscape], [[24, 48], [48, 24]]);
+  console.log("PDF 的取消、重排、命名、纸张方向、JPEG 流和页序通过");
+
+  const many = Array.from({ length: 14 }, (_, i) => ({ ...red, name: "frame-" + i + ".png" }));
+  await load("contactsheet", many);
+  await range("分辨率", 72);
+  await range("栏数", 1);
+  await button("下一页").click();
+  const sheet = "导出联系表";
+  const image = await save(sheet, "frame-0-sheet-2.png");
+  assert.deepEqual([image.readUInt32BE(16), image.readUInt32BE(20)], [595, 842]);
+  await button("PDF").click();
+  await cancel(sheet);
+  checkPdf(await save(sheet, "frame-0-sheet.pdf"), [portrait, portrait], [[595, 842], [595, 842]]);
+  await range("分辨率", 102);
+  checkPdf(await save(sheet, "frame-0-sheet.pdf"), [portrait, portrait], [[843, 1193], [843, 1193]]);
+  console.log("联系表可逐页导图，PDF 覆盖全部页面，改变 DPI 不改变 A4 纸张尺寸");
+
+  await load("imposition", [red, blue]);
+  await button("PDF").click();
+  await range("分辨率", 72);
+  await cancel("导出印张");
+  checkPdf(await save("导出印张", "red-装订.pdf"), [landscape, landscape], [[842, 595], [842, 595]]);
+  await button("双面").click();
+  assert.ok(await side.getByLabel("中缝").isHidden());
+  await button("PNG").click();
+  const front = await save("导出印张", "red-1正.png");
+  const pixel = await page.evaluate(async bytes => {
+    const bitmap = await createImageBitmap(new Blob([new Uint8Array(bytes)]));
+    const ctx = new OffscreenCanvas(bitmap.width, bitmap.height).getContext("2d");
+    ctx.drawImage(bitmap, 0, 0);
+    const value = ctx.getImageData(Math.round(bitmap.width * 0.75), Math.round(bitmap.height * 0.5), 1, 1);
+    bitmap.close();
+    return [...value.data];
+  }, Array.from(front));
+  assert.deepEqual(pixel, [255, 0, 0, 255]);
+  console.log("装订印张按 A4 横向输出正反两面，双面模式用满纸张可用宽度");
+  assert.deepEqual(errors, []);
+} finally {
+  await browser.close();
+}

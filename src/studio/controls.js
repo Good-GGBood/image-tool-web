@@ -3,7 +3,7 @@
 import { el, setRangeFill } from "../ui/dom.js";
 import { formatBytes, parseBytes } from "../core/format.js";
 
-export const FORMAT_LABEL = { jpeg: "JPG", png: "PNG", webp: "WebP", avif: "AVIF", gif: "GIF" };
+export const FORMAT_LABEL = { jpeg: "JPG", png: "PNG", webp: "WebP", avif: "AVIF", gif: "GIF", pdf: "PDF" };
 
 /** 带标签的字段行；dom.js 会自动把 .field-label > span 的文字变成控件的 aria-label */
 export function field(label, control, valueNode = null) {

@@ -246,7 +246,7 @@ export function paintSheet(ctx, page, plan, opts, paint) {
     if (c.text && plan.cell.fontSize > 0) {
       ctx.fillStyle = o.ink;
       ctx.font = `${Math.round(plan.cell.fontSize * k)}px sans-serif`;
-      ctx.fillText(c.text, Math.round(c.x * k), Math.round((c.captionY + c.captionH * 0.16) * k));
+      ctx.fillText(c.text, Math.round(c.x * k), Math.round((c.captionY + c.captionH * 0.16) * k), Math.max(1, Math.floor(c.w * k)));
     }
   }
   ctx.restore();

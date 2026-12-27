@@ -16,6 +16,7 @@
     "check:export": "node scripts/export-check.mjs",
     "check:offline": "node scripts/offline-check.mjs",
     "check:codec": "node scripts/codec-check.mjs",
+    "check:layout": "node scripts/layout-check.mjs",
     "check:import": "node scripts/import-check.mjs"
   },
   "devDependencies": {

@@ -110,6 +110,25 @@ test("右装订是左装订的镜像", () => {
   assert.deepEqual(realPages(r), realPages(l));
 });
 
+test("双面排版的正背两面都使用完整版心，中缝只影响小册子", () => {
+  const plan = planPrint(2, { mode: "duplex", paper: "a4", margin: 10, gap: 8 });
+  assert.equal(plan.length, 2);
+  for (const { slots } of plan) {
+    assert.equal(slots.length, 1);
+    assert.equal(slots[0].w, 277);
+    assert.equal(slots[0].x, 10);
+    assert.equal(slots[0].h, 190);
+  }
+});
+
+test("每叠不足 4 的倍数时独立补白，不能提前使用下一叠的页", () => {
+  for (const signature of [5, 6, 7, 9, 10, 15]) {
+    const plan = planPrint(37, { signature });
+    const pages = plan.flatMap(p => p.slots.map(s => s.page)).filter(Boolean).sort((a, b) => a - b);
+    assert.deepEqual(pages, Array.from({ length: 37 }, (_, i) => i + 1));
+  }
+});
+
 test("双面：奇数页时背面是空白，不拿最后一张图顶上", () => {
   const plan = planPrint(5, { ...DEFAULT, mode: "duplex" });
   assert.deepEqual(labels(plan), ["1f:1", "1b:2", "2f:3", "2b:4", "3f:5", "3b:_"]);

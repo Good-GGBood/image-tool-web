@@ -3,7 +3,7 @@ import { primaryBtn } from "./controls.js";
 import { download } from "./workspace.js";
 
 /** 多图和分块工具一次只跑一个导出。最终下载前再检查一次，避免列表已变动仍下发旧文件。 */
-export function exportJob(ws, { title, minDocs = 1, valid, execute }) {
+export function exportJob(ws, { title, minDocs = 1, maxDocs = Infinity, valid, execute }) {
   let active = null;
   const button = primaryBtn(title, start);
   button.dataset.ownState = "true";
@@ -14,7 +14,7 @@ export function exportJob(ws, { title, minDocs = 1, valid, execute }) {
     progress.hidden = !message;
   }
   function sync() {
-    button.disabled = active ? active.signal.aborted : ws.docs.length < minDocs;
+    button.disabled = active ? active.signal.aborted : ws.docs.length < minDocs || ws.docs.length > maxDocs;
     button.lastChild.textContent = active ? (active.signal.aborted ? "正在取消…" : "取消导出") : title;
   }
   function cancel() {
@@ -24,7 +24,7 @@ export function exportJob(ws, { title, minDocs = 1, valid, execute }) {
   }
   async function start() {
     if (active) { cancel(); return; }
-    if (ws.docs.length < minDocs || (valid && !valid())) return;
+    if (ws.docs.length < minDocs || ws.docs.length > maxDocs || (valid && !valid())) return;
     active = new AbortController();
     const { signal } = active;
     sync();

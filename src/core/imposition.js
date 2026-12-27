@@ -125,7 +125,8 @@ export function planPrint(pages, opts) {
   const innerH = sheetH - m * 2;
   if (innerW <= 0 || innerH <= 0) return [];
 
-  const perSide = o.mode === "simplex" ? 1 : 2;
+  // 只有对折小册子在同一面排两页。普通双面打印的正面和背面各占整个版心。
+  const perSide = o.mode === "booklet" ? 2 : 1;
   const gap = perSide === 2 ? Math.min(o.gap, innerW / 4) : 0;
   const slotW = perSide === 2 ? (innerW - gap) / 2 : innerW;
 
@@ -161,8 +162,9 @@ export function planPrint(pages, opts) {
   // 小册子：每叠独立补到 4 的倍数，叠内从外往内嵌套
   let sheet = 0;
   for (let offset = 0, sig = 1; offset < total; offset += o.signature, sig++) {
-    const count = Math.ceil(Math.min(o.signature, total - offset) / 4) * 4;
-    const logical = (n) => (offset + n <= total ? offset + n : null);
+    const actual = Math.min(o.signature, total - offset);
+    const count = Math.ceil(actual / 4) * 4;
+    const logical = n => n <= actual ? offset + n : null;
     for (let i = 0; i < count / 4; i++) {
       sheet += 1;
       let front = [logical(count - 2 * i), logical(1 + 2 * i)];
