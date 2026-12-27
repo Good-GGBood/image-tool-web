@@ -38,40 +38,62 @@ export function scaleRect(rect, from, to) {
   return { x, y, w, h };
 }
 
+// 打码框按两个端点向外取整。分别四舍五入起点和宽度会在边缘留出一条未遮挡的像素。
+function scaleRegion(region, from, to) {
+  const { x, y, w, h, mode, strength } = region ?? {};
+  if (![x, y, w, h].every(Number.isFinite) || w <= 0 || h <= 0) return null;
+  const left = Math.max(0, Math.floor(x * to.width / from.width + 1e-7));
+  const top = Math.max(0, Math.floor(y * to.height / from.height + 1e-7));
+  const right = Math.min(to.width, Math.ceil((x + w) * to.width / from.width - 1e-7));
+  const bottom = Math.min(to.height, Math.ceil((y + h) * to.height / from.height - 1e-7));
+  if (right <= left || bottom <= top) return null;
+  return { x: left, y: top, w: right - left, h: bottom - top, mode, strength };
+}
+
+function combineRegions(kept, added) {
+  const key = r => [r.x, r.y, r.w, r.h, r.mode, r.strength ?? 1].join("/");
+  const keys = new Set(kept.map(key));
+  const result = kept.map(r => ({ ...r }));
+  for (const r of added) {
+    if (keys.has(key(r))) continue;
+    keys.add(key(r));
+    result.push(r);
+  }
+  return result;
+}
+
 /**
  * 把一份快照搬到另一个尺寸的图上。
  *
  * @param {any} snap 来源图的快照（`snapshot()` 的返回值）
  * @param {{width:number,height:number}} from 来源图尺寸
  * @param {{width:number,height:number}} to 目标图尺寸
- * @param {{geometry?:boolean}} [opts] geometry=false 表示"只要调色和效果，不要裁剪/打码框"
+ * @param {{geometry?:boolean,target?:object,keepRegions?:boolean}} [opts] 不套位置时保留目标图已有裁剪框和打码框
  * @returns {{snap:any, dropped:string[]}} dropped 是被丢掉的第 ③ 类参数（人话名字）
  */
-export function remapSnapshot(snap, from, to, { geometry = true } = {}) {
+export function remapSnapshot(snap, from, to, { geometry = true, target, keepRegions = true } = {}) {
   if (!snap || typeof snap !== "object") return { snap, dropped: [] };
   if (!isSize(from) || !isSize(to)) return { snap, dropped: [] };
   const same = from.width === to.width && from.height === to.height;
   const dropped = [];
 
   const prev = snap.state && typeof snap.state === "object" ? snap.state : null;
+  const full = { x: 0, y: 0, w: to.width, h: to.height };
+  const crop = geometry ? scaleRect(prev?.crop, from, to) : target?.state?.crop;
   const state = prev
     ? {
         ...prev,
-        // 不套几何时给整幅：目标图原样全留着，只是把颜色/效果套上去
-        crop: geometry ? (scaleRect(prev.crop, from, to) ?? { x: 0, y: 0, w: to.width, h: to.height }) : { x: 0, y: 0, w: to.width, h: to.height },
+        crop: crop ? { ...crop } : full,
         // resize 是"产物要多大"，跟哪张图无关，照搬
         resize: prev.resize ? { ...prev.resize } : null,
       }
     : null;
 
-  const regions = geometry
-    ? (Array.isArray(snap.regions) ? snap.regions : [])
-        .map((r) => {
-          const box = scaleRect(r, from, to);
-          return box ? { ...box, mode: r.mode, strength: r.strength } : null;
-        })
-        .filter(Boolean)
+  const copied = geometry && Array.isArray(snap.regions)
+    ? snap.regions.map(r => scaleRegion(r, from, to)).filter(Boolean)
     : [];
+  const kept = (!geometry || keepRegions) && Array.isArray(target?.regions) ? target.regions : [];
+  const regions = combineRegions(kept, copied);
 
   const cloneIn = snap.clone && Array.isArray(snap.clone.strokes) ? snap.clone.strokes : [];
   const keepClone = same && geometry && cloneIn.length > 0;

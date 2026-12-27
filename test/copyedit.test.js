@@ -61,10 +61,40 @@ test("remapSnapshot：裁剪框按比例缩放", () => {
   assert.equal(out.state.crop.w / out.state.crop.h, 4 / 3);
 });
 
-test("remapSnapshot：不套几何时给整幅，打码框清空", () => {
+test("remapSnapshot：未编辑过的目标图不套位置时使用整幅，保持没有打码框", () => {
   const { snap: out } = remapSnapshot(snap({ regions: [{ x: 100, y: 100, w: 200, h: 200, mode: "blur", strength: 1 }] }), FROM, TO, { geometry: false });
   assert.deepEqual(out.state.crop, { x: 0, y: 0, w: 800, h: 600 });
   assert.deepEqual(out.regions, []);
+});
+
+test("不套位置时保留目标图原有裁剪和遮挡，勾选后默认合并且不会累积重复框", () => {
+  const existing = { x: 30, y: 32, w: 50, h: 78, mode: "solid", strength: 1 };
+  const original = { state: { crop: { x: 12, y: 14, w: 675, h: 500 } }, regions: [existing] };
+  const src = snap({ regions: [{ x: 103, y: 107, w: 19, h: 5, mode: "mosaic", strength: 2 }] });
+  const added = { x: 20, y: 21, w: 5, h: 2, mode: "mosaic", strength: 2 };
+  const skipped = remapSnapshot(src, FROM, TO, { geometry: false, keepRegions: false, target: original }).snap;
+  assert.deepEqual(skipped.regions, [existing]);
+  assert.deepEqual(skipped.state.crop, original.state.crop);
+  assert.notEqual(skipped.state.crop, original.state.crop);
+  assert.notEqual(skipped.regions[0], existing);
+  const merged = remapSnapshot(src, FROM, TO, { target: original }).snap;
+  assert.deepEqual(merged.regions, [existing, added]);
+  const twice = remapSnapshot(src, FROM, TO, { target: merged }).snap;
+  assert.deepEqual(twice.regions, merged.regions);
+  assert.deepEqual(remapSnapshot(src, FROM, TO, { target: original, keepRegions: false }).snap.regions, [added]);
+  assert.deepEqual(original.regions, [existing]);
+});
+
+test("按比例复制打码框时两个端点都向外覆盖，包括窄至 1 像素的目标", () => {
+  const r = { x: 33.5, y: 24.2, w: 44.7, h: 96.9, mode: "solid", strength: 1 };
+  for (const width of [1, 7, 80, 701, 4000]) {
+    const to = { width, height: 621 };
+    const [b] = remapSnapshot(snap({ regions: [r] }), FROM, to).snap.regions;
+    assert.ok(b.x <= r.x * width / FROM.width);
+    assert.ok(b.x + b.w >= (r.x + r.w) * width / FROM.width);
+    assert.ok(b.y <= r.y * to.height / FROM.height);
+    assert.ok(b.y + b.h >= (r.y + r.h) * to.height / FROM.height);
+  }
 });
 
 test("remapSnapshot：打码框跟着缩放，模式与强度保留", () => {

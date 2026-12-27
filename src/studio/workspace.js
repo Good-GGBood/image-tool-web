@@ -803,7 +803,7 @@ export function createWorkspace(host) {
   let lastCopy = [];
   ws.canRevertCopy = () => lastCopy.length > 0;
 
-  ws.copyToDocs = (indices = [], { geometry = true } = {}) => {
+  ws.copyToDocs = (indices = [], { geometry = true, keepRegions = true } = {}) => {
     const src = ws.doc;
     if (!src) return { ok: false, count: 0, dropped: [] };
     const snap = snapshot();
@@ -814,7 +814,7 @@ export function createWorkspace(host) {
     for (const i of new Set(indices)) {
       const d = ws.docs[i];
       if (!d || i === ws.active) continue;
-      const r = remapSnapshot(snap, from, { width: d.width, height: d.height }, { geometry });
+      const r = remapSnapshot(snap, from, { width: d.width, height: d.height }, { geometry, keepRegions, target: d.snap });
       r.dropped.forEach((x) => dropped.add(x));
       // 套之前的样子记一份：面板上「撤掉上次套的」用它整批还原（含各自原来的撤销栈）
       undo.push({ d, prev: { snap: d.snap, hist: d.hist, edited: Boolean(d.edited) } });

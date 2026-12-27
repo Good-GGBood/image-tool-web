@@ -50,12 +50,16 @@ export function smearRegion(ctx, rect, mode = "mosaic", strength = 1) {
   ctx.restore();
 }
 
-/** 按顺序应用全部区域。scale 把 region 坐标换算到当前画布尺寸上 */
+/** 先遮住敏感像素再做采样。马赛克和模糊与黑框重叠时，最后重新填黑。 */
 export function applyRegions(ctx, regions, scale = 1) {
-  for (const rg of regions) {
+  const paint = rg => {
     const rect = { x: rg.x * scale, y: rg.y * scale, w: rg.w * scale, h: rg.h * scale };
     smearRegion(ctx, rect, rg.mode, rg.strength ?? 1);
-  }
+  };
+  const solid = regions.filter(r => r.mode === "solid");
+  for (const rg of solid) paint(rg);
+  for (const rg of regions) if (rg.mode !== "solid") paint(rg);
+  if (solid.length !== regions.length) for (const rg of solid) paint(rg);
 }
 
 // 编辑状态用源图像素；只有浮层和渲染管线用画布像素。不要把被裁掉的框从快照中删掉。

@@ -18,7 +18,7 @@ import { effectDefaults } from "../editor.js";
 export function copyEditPanel(ws) {
   return {
     title: "套用参数",
-    desc: "把当前这张的参数写进列表里别的图，各自还能接着改、也能单独撤回。",
+    desc: "用当前参数替换选中图片的编辑设置。可整批撤掉最近一次套用。",
     build() {
       const info = el("div.stats");
       const list = el("div.ce-list");
@@ -30,6 +30,11 @@ export function copyEditPanel(ws) {
         "",
         el("label.ce-check", {}, geometryBox, el("span", { text: "连裁剪框、打码框一起套（按比例缩放）" })),
       );
+      const keepRegions = el("input", { type: "checkbox", checked: true });
+      const keepField = el("label.ce-check", {}, keepRegions, el("span", { text: "保留目标图原有的打码框" }));
+      const protection = el("p.hint", { role: "status" });
+      geometryBox.addEventListener("change", refresh);
+      keepRegions.addEventListener("change", syncBtn);
 
       /** 目标候选：除当前这张以外的所有图 */
       const targets = () => {
@@ -78,6 +83,13 @@ export function copyEditPanel(ws) {
         const n = picked.size;
         goBtn.textContent = n ? `套用到选中的 ${n} 张` : "先勾选要套给哪几张";
         goBtn.disabled = n === 0 || !ws.doc;
+        const protectedCount = [...picked].filter(d => d.snap?.regions?.length).length;
+        keepRegions.disabled = !geometryBox.checked;
+        protection.textContent = !geometryBox.checked
+          ? "沿用目标图的裁剪和打码框。旋转、翻转和缩放仍会套用。"
+          : keepRegions.checked
+            ? "保留已有打码框，合并新框。导出前请逐张检查遮挡范围。"
+            : "将覆盖 " + protectedCount + " 张目标图的原有打码框。源图没有打码框时会清空这些框。";
       }
 
       function refresh() {
@@ -88,7 +100,8 @@ export function copyEditPanel(ws) {
           crop && (crop.w < active.width || crop.h < active.height || crop.x || crop.y)
             ? "裁剪框"
             : "";
-        const parts = [...(geo ? [geo] : []), ...(ws.regions.length ? ["打码框"] : []), ...labels];
+        const parts = [...(geometryBox.checked && geo ? [geo] : []),
+          ...(geometryBox.checked && ws.regions.length ? ["打码框"] : []), ...labels];
         const dropped = [];
         if (active) {
           for (const d of ws.docs) {
@@ -99,7 +112,7 @@ export function copyEditPanel(ws) {
         info.replaceChildren(
           statRow("张数", `${ws.docs.length} 张`),
           statRow("当前图片", active ? `${active.width} × ${active.height}` : "—"),
-          statRow("会套用", parts.length ? parts.join("、") : "什么都没调 —— 套过去等于把它们也清空"),
+          statRow("会套用", parts.length ? parts.join("、") : "源图未调整的效果会重置目标图对应参数"),
         );
         if (dropped.length) {
           // 说清楚"哪张少了什么"，不然用户会以为图章笔触也搬过去了
@@ -125,14 +138,13 @@ export function copyEditPanel(ws) {
           ws.toast("先勾选要套给哪几张", { type: "error" });
           return;
         }
-        const r = ws.copyToDocs(idx, { geometry: geometryBox.checked });
+        const r = ws.copyToDocs(idx, { geometry: geometryBox.checked, keepRegions: keepRegions.checked });
         if (!r.ok) {
           ws.toast("当前没有图", { type: "error" });
           return;
         }
-        const extra = r.dropped.length ? `（${r.dropped.join("、")}没搬：尺寸不同）` : "";
+        const extra = r.dropped.length ? "（未套用" + r.dropped.join("、") + "）" : "";
         ws.toast(`套用到 ${r.count} 张，点开哪张都能接着改${extra}`, { type: "ok", ttl: 3600 });
-        ws.status.done(`已套用 ${r.count} 张`);
         refresh();
         revertBtn.disabled = !ws.canRevertCopy();
       });
@@ -143,7 +155,6 @@ export function copyEditPanel(ws) {
         const n = ws.revertCopy();
         if (!n) return;
         ws.toast(`已把 ${n} 张还原成套之前的样子`, { type: "ok", ttl: 3200 });
-        ws.status.done(`撤掉 ${n} 张`);
         revertBtn.disabled = true;
         refresh();
       });
@@ -172,7 +183,7 @@ export function copyEditPanel(ws) {
             "会套用什么",
             info,
             note,
-            hint("参数（调色、效果、水印、尺寸上限这些）跟位置无关，套过去就是同一个样子；裁剪框和打码框按比例缩放，构图跟着走。"),
+            hint("可复制调色、效果、文字水印和尺寸设置。图片水印和双重曝光的辅助图片不会复制。"),
           ),
           group(
             "套给哪几张",
@@ -180,7 +191,7 @@ export function copyEditPanel(ws) {
             list,
             hint("套用后，底部缩略图旁会出现标记。可整批撤销最近一次套用。"),
           ),
-          group("位置类", geometryField, hint("取消勾选就只套颜色和效果：目标图将恢复为整幅，不保留打码框。")),
+          group("位置类", geometryField, keepField, protection),
           group("开始", goBtn, revertBtn),
         ],
         dispose() {

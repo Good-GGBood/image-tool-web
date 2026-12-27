@@ -36,6 +36,17 @@ const { clampRect, smearRegion, applyRegions } = await import("../src/core/redac
 /** smearRegion 第一次 drawImage 是缩到临时画布，第二次是放大回去 */
 const back = (canvas) => canvas.calls[canvas.calls.length - 1];
 
+test("纯黑框先遮住采样来源，再覆盖叠加的模糊和马赛克", () => {
+  const canvas = new OffscreenCanvas(100, 100);
+  const ctx = canvas.getContext("2d");
+  const ops = [];
+  ctx.fillRect = () => ops.push("black");
+  ctx.drawImage = () => ops.push("sample");
+  const rect = { x: 12, y: 16, w: 45, h: 32 };
+  applyRegions(ctx, ["mosaic", "solid", "blur"].map(mode => ({ ...rect, mode })));
+  assert.deepEqual(ops, ["black", "sample", "sample", "black"]);
+});
+
 test("clampRect 把区域夹进画布", () => {
   assert.deepEqual(clampRect({ x: -10, y: -10, w: 50, h: 50 }, 100, 100), { x: 0, y: 0, w: 50, h: 50 });
   assert.deepEqual(clampRect({ x: 90, y: 90, w: 50, h: 50 }, 100, 100), { x: 90, y: 90, w: 10, h: 10 });
