@@ -189,9 +189,9 @@ test("describeActive：认得每一个基础项", () => {
     curves: { points: [{ x: 0, y: 0 }, { x: 1, y: 1 }] },
   };
   const cases = [
-    [{ state: { rotate: 90 } }, "裁剪/旋转/缩放"],
-    [{ state: { flipH: true } }, "裁剪/旋转/缩放"],
-    [{ state: { resize: { w: 100 } } }, "裁剪/旋转/缩放"],
+    [{ state: { rotate: 90 } }, "旋转/翻转/缩放"],
+    [{ state: { flipH: true } }, "旋转/翻转/缩放"],
+    [{ state: { resize: { w: 100 } } }, "旋转/翻转/缩放"],
     [{ adjust: { brightness: 1.3, contrast: 1, saturation: 1, warmth: 0, vignette: 0 } }, "调色"],
     [{ wb: { r: 1.2, g: 1, b: 1 } }, "白平衡"],
     [{ hue: { rotate: 40, band: null } }, "色相"],
@@ -214,7 +214,7 @@ test("describeActive：adjust 的默认值就是恒等，不该被认成调过",
   assert.deepEqual(describeActive(moved, D).labels, ["调色"]);
 });
 
-test("describeActive：曲线只有两个点时等于没调", () => {
+test("describeActive：默认直线不计为效果", () => {
   const D = { curves: { points: [{ x: 0, y: 0 }, { x: 1, y: 1 }] } };
   assert.deepEqual(describeActive({ curves: { points: [{ x: 0, y: 0 }, { x: 1, y: 1 }] } }, D).labels, []);
 });
@@ -271,7 +271,7 @@ test("describeActive：多项同时调过时全部列出，顺序稳定", () => 
     sharpen: { amount: 0 },
   };
   const r = describeActive(ws, D);
-  assert.deepEqual(r.labels, ["裁剪/旋转/缩放", "调色", "锐化", "效果 1 项"]);
+  assert.deepEqual(r.labels, ["旋转/翻转/缩放", "调色", "锐化", "效果 1 项"]);
 });
 
 test("describeActive：空工作区不抛异常", () => {
@@ -292,17 +292,55 @@ test("POSITION_BOUND 里的键在 workspace.js 上真的存在", async () => {
   }
 });
 
-test("effectDefaults 覆盖了 workspace 里全部效果状态键", async () => {
-  // 少一个键，那个效果改了也不会被认出来 -> 用户点了导出却什么都没套上
-  const fs = await import("node:fs");
-  const src = fs.readFileSync(new URL("../src/studio/editor.js", import.meta.url), "utf8");
-  const stateKeys = [...src.matchAll(/^\s*(\w+): \{ \.\.\.(\w+)_DEFAULT \},$/gm)].map((m) => m[1]);
-  assert.ok(stateKeys.length > 100, `只找到 ${stateKeys.length} 个状态键，正则可能失效了`);
-  const fnBody = src.slice(src.indexOf("export function effectDefaults()"));
-  const tableBody = fnBody.slice(0, fnBody.indexOf("\n}"));
-  for (const k of stateKeys) {
-    assert.ok(new RegExp(`\\b${k}:\\s*\\w+_DEFAULT,`).test(tableBody), `effectDefaults 缺 ${k}`);
+test("真实编辑器默认参数覆盖单图管线的所有效果，每份嵌套参数彼此独立", async () => {
+  const { effectDefaults, restoreEffects } = await import("../src/studio/editor.js");
+  const { effectOptsOf } = await import("../src/studio/workspace.js");
+  const { CUSTOM_ONLY } = await import("../src/core/applyall.js");
+  const defaults = effectDefaults();
+  const ws = effectDefaults();
+  const output = effectOptsOf(ws, {});
+  for (const k of ["format", "quality", "targetBytes", "regions", "dither", "denoise"]) delete output[k];
+  assert.ok(Object.keys(output).length > 100);
+  assert.deepEqual(Object.keys(defaults).sort(), [...Object.keys(output), ...CUSTOM_ONLY].sort());
+  assert.deepEqual(describeActive(ws, defaults).labels, []);
+  ws.selective.red.cyan = 37;
+  ws.curves.points[0].y = 105;
+  ws.mask.strokes.push({ x: 7, y: 23 });
+  assert.deepEqual(effectDefaults(), defaults);
+  restoreEffects(ws, defaults);
+  assert.deepEqual(ws, defaults);
+  ws.selective.red.cyan = 78;
+  assert.notDeepEqual(ws.selective, defaults.selective);
+});
+
+test("色相、反相曲线和之前缺失的效果可以单独触发套用，独立画布的工具不会误报", async () => {
+  const { effectDefaults } = await import("../src/studio/editor.js");
+  const defs = effectDefaults();
+  for (const k of ["hsl", "gradient", "mono", "channel", "levels", "colorbalance", "scanline", "vintage", "bokeh", "woodcut", "watercolor", "toning"]) {
+    const ws = effectDefaults();
+    ws[k] = { ...ws[k], modified: true };
+    assert.deepEqual(describeActive(ws, defs).changed, [k]);
   }
+  const ws = effectDefaults();
+  ws.hue.rotate = 35;
+  ws.curves.points = [{ x: 0, y: 255 }, { x: 255, y: 0 }];
+  ws.kaleido.sectors = 8;
+  assert.deepEqual(describeActive(ws, defs).labels, ["色相", "曲线"]);
+});
+
+test("水印不会重复计数，辅助素材仅在实际参与导出时列出", async () => {
+  const { effectDefaults } = await import("../src/studio/editor.js");
+  const defs = effectDefaults();
+  const ws = effectDefaults();
+  ws.watermark.opacity = 0.65;
+  ws.stamp.scale = 0.5;
+  assert.deepEqual(describeActive(ws, defs).labels, []);
+  ws.watermark.text = "test";
+  ws.stamp.src = {};
+  ws.double.src = {};
+  ws.double.opacity = 90;
+  assert.deepEqual(describeActive(ws, defs).labels, ["水印", "图片水印", "双重曝光"]);
+  assert.deepEqual(describeActive(ws, defs, { forCopy: true }).labels, ["水印"]);
 });
 
 test("真实 DEFAULT 里有 amount 不是 0 的模块 —— 这就是不能用 amount>0 的原因", async () => {

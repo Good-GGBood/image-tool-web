@@ -108,6 +108,29 @@ try {
   const rotated = pngEntries(await download());
   assert.deepEqual(rotated, [1, 2, 3, 4].map(i => ["旋转-00" + i + ".png", 60, 96]));
   console.log("套用到全部的旋转尺寸与编号均通过");
+  await page.goto(studioUrl() + "?tool=curves");
+  await input.setInputFiles([file("first.png"), file("second.png")]);
+  await page.locator(".doc-open").nth(1).waitFor();
+  await act("反相");
+  await tool("applyall");
+  await side.getByText("曲线", { exact: true }).waitFor();
+  await act("PNG");
+  const inverted = await download();
+  assert.deepEqual(pngEntries(inverted), [["first.png", 96, 60], ["second.png", 96, 60]]);
+  let at = 0;
+  for (let i = 0; i < 2; i++) {
+    const start = at + 30 + inverted.readUInt16LE(at + 26);
+    at = start + inverted.readUInt32LE(at + 18);
+    const pixel = await page.evaluate(async bytes => {
+      const bitmap = await createImageBitmap(new Blob([new Uint8Array(bytes)]));
+      const ctx = new OffscreenCanvas(bitmap.width, bitmap.height).getContext("2d");
+      ctx.drawImage(bitmap, 0, 0);
+      bitmap.close();
+      return [...ctx.getImageData(0, 0, 1, 1).data];
+    }, Array.from(inverted.subarray(start, at)));
+    assert.deepEqual(pixel, [255, 218, 181, 255]);
+  }
+  console.log("只使用两点反相曲线也能套用，两个 ZIP 条目的像素均已核对");
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();

@@ -149,181 +149,184 @@ import { DEFAULT as INPAINT_DEFAULT } from "../core/inpaint.js";
 
 export { exportImage };
 
-export function initialEffects() {
-  return {
-    watermark: { ...WATERMARK_DEFAULT },
-    stamp: { ...STAMP_DEFAULT, src: null }, // src 是已解码的 logo，选图后才有
-    // 双重曝光：src 是第二张（已解码），跟 stamp.src 一样不进快照
-    double: { ...DOUBLE_DEFAULT, src: null },
-    // 液化：存笔画不存位移场，预览与导出各按自己的分辨率现算
-    liquify: { ...LIQUIFY_DEFAULT },
-    inpaint: { ...INPAINT_DEFAULT },
-    adjust: { ...ADJUST_DEFAULT },
-    // 白平衡：三通道增益，1/1/1 表示不动
-    wb: { ...WB_DEFAULT },
-    // 色相：整图旋转 + 可选的一段颜色区间，默认都不动
-    hue: { ...HUE_DEFAULT, band: null },
-    // 分色调整：八段各自 { h, s, l }，嵌套两层所以深拷
-    hsl: structuredClone(HSL_DEFAULT),
-    // 低多边形：cell 小于下限（4）表示不做
-    lowpoly: { ...LOWPOLY_DEFAULT },
-    // 打光：amount 为 0 表示不打光
-    lighting: { ...LIGHTING_DEFAULT },
-    cmyk: { ...CMYK_DEFAULT },
-    docscan: { ...DOCSCAN_DEFAULT },
-    pixelsort: { ...PIXELSORT_DEFAULT },
-    shape: { ...SHAPE_DEFAULT },
-    polar: { ...POLAR_DEFAULT },
-    pagecurl: { ...PAGECURL_DEFAULT },
-    // 渐变映射：按亮度重新上色，stops 为 null 表示不动
-    gradient: { ...GRADIENT_DEFAULT, stops: null },
-    // 黑白：六个色区的亮度滑块，channels 为 null 表示不动
-    mono: { ...MONO_DEFAULT, channels: null, preset: "none" },
-    // 通道混合：九宫格矩阵，matrix 为 null 表示不动
-    channel: { ...CHANNEL_DEFAULT, matrix: null, preset: "none" },
-    // 胶片颗粒：amount 为 0 表示不加
-    dehaze: { ...DEHAZE_DEFAULT },
-    // 光晕：strength 为 0 表示不加
-    glow: { ...GLOW_DEFAULT },
-    // 星芒：amount 为 0 表示不甩芒
-    starburst: { ...STARBURST_DEFAULT },
-    // 半调网点：cell 为 0 表示不套网点
-    halftone: { ...HALFTONE_DEFAULT },
-    // 磨皮：strength 为 0 表示不磨
-    retouch: { ...RETOUCH_DEFAULT },
-    // 浮雕压印：depth 为 0 表示不压
-    emboss: { ...EMBOSS_DEFAULT },
-    redeye: { ...REDEYE_DEFAULT },
-    // 镜头光晕：amount 为 0 表示不叠
-    flare: { ...FLARE_DEFAULT },
-    // 色阶：四个通道各一套黑白场与灰场，主通道满意就不再动分通道
-    levels: structuredClone(LEVELS_DEFAULT),
-    // 阴影高光：两个强度都为 0 表示不动
-    shadowhl: { ...SHADOWHL_DEFAULT },
-    // 丁达尔光束：strength 为 0 表示不出光
-    godray: { ...GODRAY_DEFAULT },
-    // 动感模糊：length 为 0 表示不拖
-    motion: { ...MOTION_DEFAULT },
-    oilpaint: { ...OILPAINT_DEFAULT },
-    sketch: { ...SKETCH_DEFAULT },
-    lineart: { ...LINEART_DEFAULT },
-    ndgrad: { ...NDGRAD_DEFAULT },
-    ripple: { ...RIPPLE_DEFAULT },
-    texture: { ...TEXTURE_DEFAULT },
-    speedline: { ...SPEEDLINE_DEFAULT },
-    colorbalance: { ...COLORBALANCE_DEFAULT, shadows: [...COLORBALANCE_DEFAULT.shadows], midtones: [...COLORBALANCE_DEFAULT.midtones], highlights: [...COLORBALANCE_DEFAULT.highlights] },
-    pixelate: { ...PIXELATE_DEFAULT },
-    orton: { ...ORTON_DEFAULT },
-    colorpop: { ...COLORPOP_DEFAULT },
-    lightleak: { ...LIGHTLEAK_DEFAULT },
-    glitch: { ...GLITCH_DEFAULT },
-    scanline: { period: 3, strength: 0, mask: "none", maskStrength: 0 },
-    bokeh: { radius: 0, blades: 0, boost: 45, threshold: 70 },
-    weather: { ...WEATHER_DEFAULT },
-    longshadow: { ...LONGSHADOW_DEFAULT },
-    wetglass: { ...WETGLASS_DEFAULT },
-    tileable: { ...TILEABLE_DEFAULT },
-    tonemap: { ...TONEMAP_DEFAULT },
-    negative: { ...NEGATIVE_DEFAULT },
-    chromakey: { ...CHROMAKEY_DEFAULT },
-    colortoalpha: { ...COLORTOALPHA_DEFAULT },
-    freqsep: { ...FREQSEP_DEFAULT },
-    deglare: { ...DEGLARE_DEFAULT },
-    falsecolor: { ...FALSECOLOR_DEFAULT },
-    halation: { ...HALATION_DEFAULT },
-    anamorphic: { ...ANAMORPHIC_DEFAULT },
-    keystone: { ...KEYSTONE_DEFAULT },
-    panini: { ...PANINI_DEFAULT },
-    defringe: { ...DEFRINGE_DEFAULT },
-    descreen: { ...DESCREEN_DEFAULT },
-    fftnotch: { ...FFTNOTCH_DEFAULT },
-    deblock: { ...DEBLOCK_DEFAULT },
-    devignette: { ...DEVIGNETTE_DEFAULT },
-    dering: { ...DERING_DEFAULT },
-    deseal: { ...DESEAL_DEFAULT },
-    deconvolve: { ...DECONVOLVE_DEFAULT },
-    destripe: { ...DESTRIPE_DEFAULT },
-    chromanoise: { ...CHROMANOISE_DEFAULT },
-    normalmap: { ...NORMALMAP_DEFAULT },
-    radialfilter: { ...RADIALFILTER_DEFAULT },
-    loupe: { ...LOUPE_DEFAULT },
-    clone: { ...CLONE_DEFAULT },
-    crossprocess: { ...CROSSPROCESS_DEFAULT },
-    primarygrade: { ...PRIMARYGRADE_DEFAULT },
-    lumamask: { ...LUMAMASK_DEFAULT },
-    highrec: { ...HIGHREC_DEFAULT },
-    contour: { ...CONTOUR_DEFAULT },
-    anaglyph: { ...ANAGLYPH_DEFAULT },
-    prepress: { ...PREPRESS_DEFAULT },
-    stegano: { ...STEGANO_DEFAULT },
-    typeset: { ...TYPESET_DEFAULT },
-    descratch: { ...DESCRATCH_DEFAULT },
-    deband: { ...DEBAND_DEFAULT },
-    vintage: { fade: 0, warm: 0, scratch: 0, dust: 0, edge: 0, seed: 12 },
-    woodcut: { ink: 0, hatch: 55, grain: 45, bleed: 30, seed: 12 },
-    cyanotype: { ...CYANOTYPE_DEFAULT },
-    skyreplace: { ...SKYREPLACE_DEFAULT },
-    lensdirt: { ...LENSDIRT_DEFAULT },
-    meshwarp: { ...MESHWARP_DEFAULT },
-    crayon: { ...CRAYON_DEFAULT },
-    foil: { ...FOIL_DEFAULT },
-    marbling: { ...MARBLING_DEFAULT },
-    weave: { ...WEAVE_DEFAULT },
-    scraperboard: { ...SCRAPERBOARD_DEFAULT },
-    waxseal: { ...WAXSEAL_DEFAULT },
-    selective: { ...SELECTIVE_DEFAULT },
-    rubbing: { ...RUBBING_DEFAULT },
-    crumple: { ...CRUMPLE_DEFAULT },
-    riso: { ...RISO_DEFAULT },
-    stainedglass: { ...STAINEDGLASS_DEFAULT },
-    fracture: { ...FRACTURE_DEFAULT },
-    separation: { ...SEPARATION_DEFAULT },
-    rust: { ...RUST_DEFAULT },
-    woodgrain: { ...WOODGRAIN_DEFAULT },
-    crackle: { ...CRACKLE_DEFAULT },
-    papercut: { ...PAPERCUT_DEFAULT },
-    twirl: { ...TWIRL_DEFAULT },
-    jigsaw: { ...JIGSAW_DEFAULT },
-    stipple: { ...STIPPLE_DEFAULT },
-    stereogram: { ...STEREOGRAM_DEFAULT },
-    camouflage: { ...CAMOUFLAGE_DEFAULT },
-    tartan: { ...TARTAN_DEFAULT },
-    engrave: { ...ENGRAVE_DEFAULT },
-    leather: { ...LEATHER_DEFAULT },
-    brushedmetal: { ...BRUSHEDMETAL_DEFAULT },
-    frost: { ...FROST_DEFAULT },
-    drybrush: { ...DRYBRUSH_DEFAULT },
-    duotonecurve: { ...DUOTONECURVE_DEFAULT },
-    indexed: { ...INDEXED_DEFAULT },
-    watercolor: { spread: 0, edge: 55, grain: 40, seed: 12 },
-    // 水墨：墨量、洇、骨力、纸四件事，全在这一个对象里
-    inkwash: { ...INKWASH_DEFAULT },
-    grain: { ...GRAIN_DEFAULT },
-    tilt: { ...TILT_DEFAULT },
-    radial: { ...RADIAL_DEFAULT },
-    kaleido: { ...KALEIDO_DEFAULT },
-    outline: { ...OUTLINE_DEFAULT },
-    // 镜头畸变：k1 整体弧度，k2 边角，zoom 放大（裁掉校正留下的空白角）
-    lens: { ...LENS_DEFAULT },
-    // 查色表：data 是 Float32Array，快照里只存引用（表加载完就不再改）
-    lut: { ...LUT_DEFAULT },
-    // 色调匹配：ref 是参考图的统计（三张 256 箱直方图 + 均值方差），不是参考图本身
-    colormatch: { ...COLORMATCH_DEFAULT },
-    colorblind: { ...COLORBLIND_DEFAULT },
-    // 局部蒙版：只存笔画，导出时按当时的分辨率重新算遮罩
-    mask: { ...MASK_DEFAULT },
-    // 标注：只存归一化坐标，预览与导出各按当时的分辨率画
-    annotate: { ...ANN_DEFAULT },
-    // 分色调：暗部/亮部各染一种颜色，sat 为 0 表示不染
-    toning: { ...TONING_DEFAULT, preset: "none" },
-    replace: { ...REPLACE_DEFAULT },
-    // 锐化：amount 正锐化负柔化，0 表示不动
-    sharpen: { ...SHARPEN_DEFAULT },
-    // 局部对比：strength 0 表示不动
-    clahe: { ...CLAHE_DEFAULT },
-    // 曲线：默认是一条不改像素的直线
-    curves: { ...CURVES_DEFAULT },
-  };
+// 新图初始化和效果检测共用完整的默认参数。数组、色段和笔触不能与别的图片共享。
+const defaults = {
+  watermark: WATERMARK_DEFAULT,
+  stamp: { ...STAMP_DEFAULT, src: null }, // src 是已解码的 logo，选图后才有
+  // 双重曝光：src 是第二张（已解码），跟 stamp.src 一样不进快照
+  double: { ...DOUBLE_DEFAULT, src: null },
+  // 液化：存笔画不存位移场，预览与导出各按自己的分辨率现算
+  liquify: LIQUIFY_DEFAULT,
+  inpaint: INPAINT_DEFAULT,
+  adjust: ADJUST_DEFAULT,
+  // 白平衡：三通道增益，1/1/1 表示不动
+  wb: WB_DEFAULT,
+  // 色相：整图旋转 + 可选的一段颜色区间，默认都不动
+  hue: { ...HUE_DEFAULT, band: null },
+  // 分色调整：八段各自 { h, s, l }，嵌套两层所以深拷
+  hsl: HSL_DEFAULT,
+  // 低多边形：cell 小于下限（4）表示不做
+  lowpoly: LOWPOLY_DEFAULT,
+  // 打光：amount 为 0 表示不打光
+  lighting: LIGHTING_DEFAULT,
+  cmyk: CMYK_DEFAULT,
+  docscan: DOCSCAN_DEFAULT,
+  pixelsort: PIXELSORT_DEFAULT,
+  shape: SHAPE_DEFAULT,
+  polar: POLAR_DEFAULT,
+  pagecurl: PAGECURL_DEFAULT,
+  // 渐变映射：按亮度重新上色，stops 为 null 表示不动
+  gradient: { ...GRADIENT_DEFAULT, stops: null },
+  // 黑白：六个色区的亮度滑块，channels 为 null 表示不动
+  mono: { ...MONO_DEFAULT, channels: null, preset: "none" },
+  // 通道混合：九宫格矩阵，matrix 为 null 表示不动
+  channel: { ...CHANNEL_DEFAULT, matrix: null, preset: "none" },
+  // 胶片颗粒：amount 为 0 表示不加
+  dehaze: DEHAZE_DEFAULT,
+  // 光晕：strength 为 0 表示不加
+  glow: GLOW_DEFAULT,
+  // 星芒：amount 为 0 表示不甩芒
+  starburst: STARBURST_DEFAULT,
+  // 半调网点：cell 为 0 表示不套网点
+  halftone: HALFTONE_DEFAULT,
+  // 磨皮：strength 为 0 表示不磨
+  retouch: RETOUCH_DEFAULT,
+  // 浮雕压印：depth 为 0 表示不压
+  emboss: EMBOSS_DEFAULT,
+  redeye: REDEYE_DEFAULT,
+  // 镜头光晕：amount 为 0 表示不叠
+  flare: FLARE_DEFAULT,
+  // 色阶：四个通道各一套黑白场与灰场，主通道满意就不再动分通道
+  levels: LEVELS_DEFAULT,
+  // 阴影高光：两个强度都为 0 表示不动
+  shadowhl: SHADOWHL_DEFAULT,
+  // 丁达尔光束：strength 为 0 表示不出光
+  godray: GODRAY_DEFAULT,
+  // 动感模糊：length 为 0 表示不拖
+  motion: MOTION_DEFAULT,
+  oilpaint: OILPAINT_DEFAULT,
+  sketch: SKETCH_DEFAULT,
+  lineart: LINEART_DEFAULT,
+  ndgrad: NDGRAD_DEFAULT,
+  ripple: RIPPLE_DEFAULT,
+  texture: TEXTURE_DEFAULT,
+  speedline: SPEEDLINE_DEFAULT,
+  colorbalance: COLORBALANCE_DEFAULT,
+  pixelate: PIXELATE_DEFAULT,
+  orton: ORTON_DEFAULT,
+  colorpop: COLORPOP_DEFAULT,
+  lightleak: LIGHTLEAK_DEFAULT,
+  glitch: GLITCH_DEFAULT,
+  scanline: { period: 3, strength: 0, mask: "none", maskStrength: 0 },
+  bokeh: { radius: 0, blades: 0, boost: 45, threshold: 70 },
+  weather: WEATHER_DEFAULT,
+  longshadow: LONGSHADOW_DEFAULT,
+  wetglass: WETGLASS_DEFAULT,
+  tileable: TILEABLE_DEFAULT,
+  tonemap: TONEMAP_DEFAULT,
+  negative: NEGATIVE_DEFAULT,
+  chromakey: CHROMAKEY_DEFAULT,
+  colortoalpha: COLORTOALPHA_DEFAULT,
+  freqsep: FREQSEP_DEFAULT,
+  deglare: DEGLARE_DEFAULT,
+  falsecolor: FALSECOLOR_DEFAULT,
+  halation: HALATION_DEFAULT,
+  anamorphic: ANAMORPHIC_DEFAULT,
+  keystone: KEYSTONE_DEFAULT,
+  panini: PANINI_DEFAULT,
+  defringe: DEFRINGE_DEFAULT,
+  descreen: DESCREEN_DEFAULT,
+  fftnotch: FFTNOTCH_DEFAULT,
+  deblock: DEBLOCK_DEFAULT,
+  devignette: DEVIGNETTE_DEFAULT,
+  dering: DERING_DEFAULT,
+  deseal: DESEAL_DEFAULT,
+  deconvolve: DECONVOLVE_DEFAULT,
+  destripe: DESTRIPE_DEFAULT,
+  chromanoise: CHROMANOISE_DEFAULT,
+  normalmap: NORMALMAP_DEFAULT,
+  radialfilter: RADIALFILTER_DEFAULT,
+  loupe: LOUPE_DEFAULT,
+  clone: CLONE_DEFAULT,
+  crossprocess: CROSSPROCESS_DEFAULT,
+  primarygrade: PRIMARYGRADE_DEFAULT,
+  lumamask: LUMAMASK_DEFAULT,
+  highrec: HIGHREC_DEFAULT,
+  contour: CONTOUR_DEFAULT,
+  anaglyph: ANAGLYPH_DEFAULT,
+  prepress: PREPRESS_DEFAULT,
+  stegano: STEGANO_DEFAULT,
+  typeset: TYPESET_DEFAULT,
+  descratch: DESCRATCH_DEFAULT,
+  deband: DEBAND_DEFAULT,
+  vintage: { fade: 0, warm: 0, scratch: 0, dust: 0, edge: 0, seed: 12 },
+  woodcut: { ink: 0, hatch: 55, grain: 45, bleed: 30, seed: 12 },
+  cyanotype: CYANOTYPE_DEFAULT,
+  skyreplace: SKYREPLACE_DEFAULT,
+  lensdirt: LENSDIRT_DEFAULT,
+  meshwarp: MESHWARP_DEFAULT,
+  crayon: CRAYON_DEFAULT,
+  foil: FOIL_DEFAULT,
+  marbling: MARBLING_DEFAULT,
+  weave: WEAVE_DEFAULT,
+  scraperboard: SCRAPERBOARD_DEFAULT,
+  waxseal: WAXSEAL_DEFAULT,
+  selective: SELECTIVE_DEFAULT,
+  rubbing: RUBBING_DEFAULT,
+  crumple: CRUMPLE_DEFAULT,
+  riso: RISO_DEFAULT,
+  stainedglass: STAINEDGLASS_DEFAULT,
+  fracture: FRACTURE_DEFAULT,
+  separation: SEPARATION_DEFAULT,
+  rust: RUST_DEFAULT,
+  woodgrain: WOODGRAIN_DEFAULT,
+  crackle: CRACKLE_DEFAULT,
+  papercut: PAPERCUT_DEFAULT,
+  twirl: TWIRL_DEFAULT,
+  jigsaw: JIGSAW_DEFAULT,
+  stipple: STIPPLE_DEFAULT,
+  stereogram: STEREOGRAM_DEFAULT,
+  camouflage: CAMOUFLAGE_DEFAULT,
+  tartan: TARTAN_DEFAULT,
+  engrave: ENGRAVE_DEFAULT,
+  leather: LEATHER_DEFAULT,
+  brushedmetal: BRUSHEDMETAL_DEFAULT,
+  frost: FROST_DEFAULT,
+  drybrush: DRYBRUSH_DEFAULT,
+  duotonecurve: DUOTONECURVE_DEFAULT,
+  indexed: INDEXED_DEFAULT,
+  watercolor: { spread: 0, edge: 55, grain: 40, seed: 12 },
+  // 水墨：墨量、洇、骨力、纸四件事，全在这一个对象里
+  inkwash: INKWASH_DEFAULT,
+  grain: GRAIN_DEFAULT,
+  tilt: TILT_DEFAULT,
+  radial: RADIAL_DEFAULT,
+  kaleido: KALEIDO_DEFAULT,
+  outline: OUTLINE_DEFAULT,
+  // 镜头畸变：k1 整体弧度，k2 边角，zoom 放大（裁掉校正留下的空白角）
+  lens: LENS_DEFAULT,
+  // 查色表：data 是 Float32Array，快照里只存引用（表加载完就不再改）
+  lut: LUT_DEFAULT,
+  // 色调匹配：ref 是参考图的统计（三张 256 箱直方图 + 均值方差），不是参考图本身
+  colormatch: COLORMATCH_DEFAULT,
+  colorblind: COLORBLIND_DEFAULT,
+  // 局部蒙版：只存笔画，导出时按当时的分辨率重新算遮罩
+  mask: MASK_DEFAULT,
+  // 标注：只存归一化坐标，预览与导出各按当时的分辨率画
+  annotate: ANN_DEFAULT,
+  // 分色调：暗部/亮部各染一种颜色，sat 为 0 表示不染
+  toning: { ...TONING_DEFAULT, preset: "none" },
+  replace: REPLACE_DEFAULT,
+  // 锐化：amount 正锐化负柔化，0 表示不动
+  sharpen: SHARPEN_DEFAULT,
+  // 局部对比：strength 0 表示不动
+  clahe: CLAHE_DEFAULT,
+  // 曲线：默认是一条不改像素的直线
+  curves: CURVES_DEFAULT,
+};
+
+export function effectDefaults() {
+  return structuredClone(defaults);
 }
 
 export function restoreEffects(ws, snap) {
@@ -426,14 +429,14 @@ export function restoreEffects(ws, snap) {
   ws.cyanotype = { ...(snap.cyanotype ?? CYANOTYPE_DEFAULT) };
   ws.skyreplace = { ...(snap.skyreplace ?? SKYREPLACE_DEFAULT) };
   ws.lensdirt = { ...(snap.lensdirt ?? LENSDIRT_DEFAULT) };
-  ws.meshwarp = { ...(snap.meshwarp ?? MESHWARP_DEFAULT) };
+  ws.meshwarp = structuredClone(snap.meshwarp ?? MESHWARP_DEFAULT);
   ws.crayon = { ...(snap.crayon ?? CRAYON_DEFAULT) };
   ws.foil = { ...(snap.foil ?? FOIL_DEFAULT) };
   ws.marbling = { ...(snap.marbling ?? MARBLING_DEFAULT) };
   ws.weave = { ...(snap.weave ?? WEAVE_DEFAULT) };
   ws.scraperboard = { ...(snap.scraperboard ?? SCRAPERBOARD_DEFAULT) };
   ws.waxseal = { ...(snap.waxseal ?? WAXSEAL_DEFAULT) };
-  ws.selective = { ...(snap.selective ?? SELECTIVE_DEFAULT) };
+  ws.selective = structuredClone(snap.selective ?? SELECTIVE_DEFAULT);
   ws.rubbing = { ...(snap.rubbing ?? RUBBING_DEFAULT) };
   ws.crumple = { ...(snap.crumple ?? CRUMPLE_DEFAULT) };
   ws.riso = { ...(snap.riso ?? RISO_DEFAULT) };
@@ -650,147 +653,6 @@ duotonecurve: ws.duotonecurve && !isDuotoneCurveIdentity(ws.duotonecurve) ? ws.d
     paintCheckerboard(ctx, pv.width, pv.height, 10);
     ctx.restore();
   }
-}
-
-/**
- * 每个效果键的默认参数。给「套用到全部」判断「到底调过什么」用。
- *
- * 为什么不能只看 `amount > 0`：`channel` 的默认 amount 是 1（恒等值是 1 不是 0），
- * `stainedglass` 的默认 amount 是 100。按 amount>0 判断的话，什么都没调的图
- * 会被认成「调了两个效果」。
- *
- * 这张表从状态初始化那一块抄下来，键名一致 —— 加新效果时两边一起加，
- * `test/applyall.test.js` 会核对表格与状态键是否对得上。
- */
-export function effectDefaults() {
-  return {
-    watermark: WATERMARK_DEFAULT,
-    liquify: LIQUIFY_DEFAULT,
-    inpaint: INPAINT_DEFAULT,
-    adjust: ADJUST_DEFAULT,
-    wb: WB_DEFAULT,
-    lowpoly: LOWPOLY_DEFAULT,
-    lighting: LIGHTING_DEFAULT,
-    cmyk: CMYK_DEFAULT,
-    docscan: DOCSCAN_DEFAULT,
-    pixelsort: PIXELSORT_DEFAULT,
-    shape: SHAPE_DEFAULT,
-    polar: POLAR_DEFAULT,
-    pagecurl: PAGECURL_DEFAULT,
-    dehaze: DEHAZE_DEFAULT,
-    glow: GLOW_DEFAULT,
-    starburst: STARBURST_DEFAULT,
-    halftone: HALFTONE_DEFAULT,
-    retouch: RETOUCH_DEFAULT,
-    emboss: EMBOSS_DEFAULT,
-    redeye: REDEYE_DEFAULT,
-    flare: FLARE_DEFAULT,
-    shadowhl: SHADOWHL_DEFAULT,
-    godray: GODRAY_DEFAULT,
-    motion: MOTION_DEFAULT,
-    oilpaint: OILPAINT_DEFAULT,
-    sketch: SKETCH_DEFAULT,
-    lineart: LINEART_DEFAULT,
-    ndgrad: NDGRAD_DEFAULT,
-    ripple: RIPPLE_DEFAULT,
-    texture: TEXTURE_DEFAULT,
-    speedline: SPEEDLINE_DEFAULT,
-    pixelate: PIXELATE_DEFAULT,
-    orton: ORTON_DEFAULT,
-    colorpop: COLORPOP_DEFAULT,
-    lightleak: LIGHTLEAK_DEFAULT,
-    glitch: GLITCH_DEFAULT,
-    weather: WEATHER_DEFAULT,
-    longshadow: LONGSHADOW_DEFAULT,
-    wetglass: WETGLASS_DEFAULT,
-    tileable: TILEABLE_DEFAULT,
-    tonemap: TONEMAP_DEFAULT,
-    negative: NEGATIVE_DEFAULT,
-    chromakey: CHROMAKEY_DEFAULT,
-    colortoalpha: COLORTOALPHA_DEFAULT,
-    freqsep: FREQSEP_DEFAULT,
-    deglare: DEGLARE_DEFAULT,
-    falsecolor: FALSECOLOR_DEFAULT,
-    halation: HALATION_DEFAULT,
-    anamorphic: ANAMORPHIC_DEFAULT,
-  keystone: KEYSTONE_DEFAULT,
-  panini: PANINI_DEFAULT,
-    defringe: DEFRINGE_DEFAULT,
-    descreen: DESCREEN_DEFAULT,
-    fftnotch: FFTNOTCH_DEFAULT,
-    deblock: DEBLOCK_DEFAULT,
-    devignette: DEVIGNETTE_DEFAULT,
-    dering: DERING_DEFAULT,
-    deseal: DESEAL_DEFAULT,
-    deconvolve: DECONVOLVE_DEFAULT,
-    destripe: DESTRIPE_DEFAULT,
-    chromanoise: CHROMANOISE_DEFAULT,
-    normalmap: NORMALMAP_DEFAULT,
-    radialfilter: RADIALFILTER_DEFAULT,
-    loupe: LOUPE_DEFAULT,
-    clone: CLONE_DEFAULT,
-    crossprocess: CROSSPROCESS_DEFAULT,
-    primarygrade: PRIMARYGRADE_DEFAULT,
-    lumamask: LUMAMASK_DEFAULT,
-    highrec: HIGHREC_DEFAULT,
-    contour: CONTOUR_DEFAULT,
-    anaglyph: ANAGLYPH_DEFAULT,
-    prepress: PREPRESS_DEFAULT,
-    stegano: STEGANO_DEFAULT,
-    typeset: TYPESET_DEFAULT,
-    descratch: DESCRATCH_DEFAULT,
-    deband: DEBAND_DEFAULT,
-    cyanotype: CYANOTYPE_DEFAULT,
-    skyreplace: SKYREPLACE_DEFAULT,
-    lensdirt: LENSDIRT_DEFAULT,
-    meshwarp: MESHWARP_DEFAULT,
-    crayon: CRAYON_DEFAULT,
-    foil: FOIL_DEFAULT,
-    marbling: MARBLING_DEFAULT,
-    weave: WEAVE_DEFAULT,
-    scraperboard: SCRAPERBOARD_DEFAULT,
-    waxseal: WAXSEAL_DEFAULT,
-    selective: SELECTIVE_DEFAULT,
-    rubbing: RUBBING_DEFAULT,
-    crumple: CRUMPLE_DEFAULT,
-    riso: RISO_DEFAULT,
-    stainedglass: STAINEDGLASS_DEFAULT,
-    fracture: FRACTURE_DEFAULT,
-    separation: SEPARATION_DEFAULT,
-    rust: RUST_DEFAULT,
-    woodgrain: WOODGRAIN_DEFAULT,
-    crackle: CRACKLE_DEFAULT,
-    papercut: PAPERCUT_DEFAULT,
-    twirl: TWIRL_DEFAULT,
-    jigsaw: JIGSAW_DEFAULT,
-    stipple: STIPPLE_DEFAULT,
-    stereogram: STEREOGRAM_DEFAULT,
-    camouflage: CAMOUFLAGE_DEFAULT,
-    tartan: TARTAN_DEFAULT,
-    engrave: ENGRAVE_DEFAULT,
-    leather: LEATHER_DEFAULT,
-    brushedmetal: BRUSHEDMETAL_DEFAULT,
-    frost: FROST_DEFAULT,
-    drybrush: DRYBRUSH_DEFAULT,
-    duotonecurve: DUOTONECURVE_DEFAULT,
-    indexed: INDEXED_DEFAULT,
-    inkwash: INKWASH_DEFAULT,
-    grain: GRAIN_DEFAULT,
-    tilt: TILT_DEFAULT,
-    radial: RADIAL_DEFAULT,
-    kaleido: KALEIDO_DEFAULT,
-    outline: OUTLINE_DEFAULT,
-    lens: LENS_DEFAULT,
-    lut: LUT_DEFAULT,
-    colormatch: COLORMATCH_DEFAULT,
-    colorblind: COLORBLIND_DEFAULT,
-    mask: MASK_DEFAULT,
-    annotate: ANN_DEFAULT,
-    replace: REPLACE_DEFAULT,
-    sharpen: SHARPEN_DEFAULT,
-    clahe: CLAHE_DEFAULT,
-    curves: CURVES_DEFAULT,
-  };
 }
 
 /**

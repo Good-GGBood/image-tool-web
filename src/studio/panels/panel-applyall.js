@@ -46,7 +46,7 @@ export function applyAllPanel(ws) {
         info.replaceChildren(
           statRow("张数", `${ws.docs.length} 张`),
           statRow("当前图片", ws.doc ? `${ws.doc.width} × ${ws.doc.height}` : "—"),
-          statRow("会套用", labels.length ? labels.join("、") : "什么都没调，跟「批量」转格式一样"),
+          statRow("会套用", labels.length ? labels.join("、") : "当前没有可套用的效果"),
         );
       }
 
@@ -72,7 +72,7 @@ export function applyAllPanel(ws) {
           group(
             "不套的部分",
             hint(
-              `${POSITION_LABELS.join("、")} —— 这些存的是「这一张图上的位置」，换一张尺寸不同的图就落到别处了，所以不套。要的话单独处理那几张。`,
+              `裁剪框、${POSITION_LABELS.join("、")}以及万花筒、贴纸描边、镜头畸变和出血裁切不会套用。导出使用每张图的完整原图，请先单独处理敏感区域。`,
             ),
           ),
           batch.settings,

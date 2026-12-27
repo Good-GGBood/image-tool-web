@@ -422,14 +422,14 @@ export function createWorkspace(host) {
       cyanotype: { ...ws.cyanotype },
       skyreplace: { ...ws.skyreplace },
       lensdirt: { ...ws.lensdirt },
-      meshwarp: { ...ws.meshwarp },
+      meshwarp: structuredClone(ws.meshwarp),
       crayon: { ...ws.crayon },
       foil: { ...ws.foil },
       marbling: { ...ws.marbling },
       weave: { ...ws.weave },
       scraperboard: { ...ws.scraperboard },
       waxseal: { ...ws.waxseal },
-      selective: { ...ws.selective },
+      selective: structuredClone(ws.selective),
       rubbing: { ...ws.rubbing },
       crumple: { ...ws.crumple },
       riso: { ...ws.riso },
@@ -513,7 +513,7 @@ export function createWorkspace(host) {
   let pristine;
   ws.prepareEditor = () => {
     preparing ??= import("./editor.js").then(editor => {
-      Object.assign(ws, editor.initialEffects());
+      Object.assign(ws, editor.effectDefaults());
       pristine = structuredClone(snapshot());
       ws.editor = editor;
     }).catch(error => {

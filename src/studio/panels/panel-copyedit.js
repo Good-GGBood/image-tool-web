@@ -82,7 +82,7 @@ export function copyEditPanel(ws) {
 
       function refresh() {
         const active = ws.doc;
-        const { labels } = describeActive(ws, effectDefaults());
+        const { labels } = describeActive(ws, effectDefaults(), { forCopy: true });
         const crop = active && ws.state ? ws.state.crop : null;
         const geo =
           crop && (crop.w < active.width || crop.h < active.height || crop.x || crop.y)

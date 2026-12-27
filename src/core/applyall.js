@@ -29,6 +29,9 @@ export const POSITION_BOUND = [
   "typeset",
 ];
 
+/** 使用独立画布的工具不经过批量导出管线。 */
+export const CUSTOM_ONLY = ["prepress", "kaleido", "outline", "lens"];
+
 /** 面板上那句「不套哪些」跟这张表一一对应，测试会核对。 */
 export const POSITION_LABELS = [
   "打码框",
@@ -123,14 +126,16 @@ export function differsFromDefault(value, def) {
  * @param {Record<string, object>} defaults 每个效果键对应的默认参数（`ws` 上同名）
  * @returns {{labels:string[], effectCount:number, changed:string[]}}
  */
-export function describeActive(ws, defaults) {
+export function describeActive(ws, defaults, { forCopy = false } = {}) {
   const labels = [];
   const changed = [];
   const def = defaults ?? {};
 
   const st = ws?.state ?? {};
-  if (st.rotate || st.flipH || st.flipV || st.resize) labels.push("裁剪/旋转/缩放");
+  if (st.rotate || st.flipH || st.flipV || st.resize) labels.push("旋转/翻转/缩放");
   if (ws?.watermark && String(ws.watermark.text ?? "").trim()) labels.push("水印");
+  if (!forCopy && ws?.stamp?.src && ws.stamp.opacity > 0) labels.push("图片水印");
+  if (!forCopy && ws?.double?.src && ws.double.opacity > 0.5) labels.push("双重曝光");
 
   // 这几项有专门的标签，先识别；循环里跳过，避免「调色」和「效果 1 项」同时出现
   const NAMED = [
@@ -140,20 +145,21 @@ export function describeActive(ws, defaults) {
     ["sharpen", "锐化"],
     ["clahe", "局部对比"],
   ];
-  const namedKeys = new Set(NAMED.map(([k]) => k));
+  const namedKeys = new Set(["watermark", "stamp", "double", "curves", ...NAMED.map(([k]) => k)]);
   for (const [k, label] of NAMED) {
     // ws 上没有这个键说明这一项根本没初始化（或不属于这个工作区），跳过而不是当成「调过了」
     if (!def[k] || ws?.[k] == null) continue;
     if (differsFromDefault(ws[k], def[k])) labels.push(label);
   }
-  // 曲线：两点是恒等曲线，三点以上才算动过
-  if (Array.isArray(ws?.curves?.points) && ws.curves.points.length > 2) labels.push("曲线");
-  const curvesKey = def.curves ? "curves" : null;
-  if (curvesKey) namedKeys.add(curvesKey);
+  // 反相等预设也只有两个端点，必须比较端点位置。
+  const points = ws?.curves?.points;
+  if (Array.isArray(points) && (def.curves?.points
+    ? differsFromDefault(points, def.curves.points)
+    : points.length > 2 || points.some(p => p.x !== p.y))) labels.push("曲线");
 
   for (const [k, d] of Object.entries(def)) {
     if (POSITION_BOUND.includes(k)) continue; // 位置类显示在「不套」那一栏，不算进效果
-    if (namedKeys.has(k)) continue;
+    if (namedKeys.has(k) || (!forCopy && CUSTOM_ONLY.includes(k))) continue;
     const v = ws?.[k];
     if (v == null || d == null) continue;
     if (differsFromDefault(v, d)) changed.push(k);
