@@ -1,0 +1,43 @@
+{
+  "name": "image-tool",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "纯本地的浏览器图片工具：压缩、转换、裁剪、打码、水印、转 PDF、切图、拼接、调色、看信息。图片不离开设备。",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "test": "node --test --test-concurrency=4",
+    "memcheck": "node scripts/memory-check.mjs",
+    "sweep": "node scripts/sweep.mjs",
+    "check:studio": "node scripts/studio-check.mjs"
+  },
+  "devDependencies": {
+    "vite": "^7.1.5",
+    "playwright-core": "1.65.2"
+  },
+  "dependencies": {
+    "@jsquash/avif": "^2.1.1",
+    "@jsquash/jpeg": "^1.6.0",
+    "@jsquash/oxipng": "^2.3.0",
+    "@jsquash/resize": "^2.1.1",
+    "gifenc": "^1.0.3",
+    "imagetracerjs": "^1.2.6",
+    "jsqr": "^1.4.0",
+    "magic-wand-tool": "^1.1.7",
+    "omggif": "^1.0.10",
+    "upng-js": "^2.1.0"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/MIZAZA3/image-tool.git"
+  },
+  "bugs": {
+    "url": "https://github.com/MIZAZA3/image-tool/issues"
+  },
+  "engines": {
+    "node": "^20.19.0 || >=22.12.0"
+  }
+}

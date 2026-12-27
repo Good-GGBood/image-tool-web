@@ -1,0 +1,153 @@
+// node scripts/studio-check.mjs [port]，需 playwright-core 和本机 Chrome。
+// 独立无痕上下文；合成条纹而非读取用户的图片，检查下载文件而非只看画布。
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { launchBrowser, studioUrl } from "./browser.mjs";
+
+const url = studioUrl();
+const browser = await launchBrowser();
+const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, serviceWorkers: "block" });
+const errors = [];
+page.on("pageerror", e => errors.push(e.message));
+page.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
+page.setDefaultTimeout(7000);
+const click = selector => page.locator(selector).click();
+const title = text => page.locator(".side-title").filter({ hasText: text }).waitFor();
+const act = text => page.locator(".side").getByText(text, { exact: true }).click();
+const tool = async (cmd) => {
+  await page.keyboard.press("Control+k");
+  await page.locator(".fz-input").fill(cmd);
+  await click('.fz-row[data-cmd="' + cmd + '"]');
+  await page.waitForFunction(() => !document.querySelector(".side-title").textContent.includes("载入"));
+};
+const fileInput = page.locator(".workspace > input[type=file]");
+const strip = page.locator(".doc-list .doc-open");
+async function exportedPixels(x, y) {
+  const pending = page.waitForEvent("download");
+  await click(".side .btn-primary");
+  const file = await (await pending).path();
+  return page.evaluate(async ([b64, x, y]) => {
+    const img = new Image();
+    img.src = "data:image/png;base64," + b64;
+    await img.decode();
+    const c = document.createElement("canvas");
+    c.width = img.width;
+    c.height = img.height;
+    const g = c.getContext("2d");
+    g.drawImage(img, 0, 0);
+    const line = (x,y) => Array.from(g.getImageData(x,y,100,1).data).filter((_,i) => i % 4 === 0);
+    const pixels = line(x,y);
+    return {
+      width: c.width, height: c.height, max: Math.max(...pixels),
+      changes: pixels.filter((v,i) => i && v !== pixels[i-1]).length,
+      outside: Math.max(...line(10,10)),
+    };
+  }, [readFileSync(file).toString("base64"), x, y]);
+}
+
+try {
+  await page.goto(url + "?tool=crop", { waitUntil: "networkidle" });
+  assert.ok(await page.getByText("水平翻转", { exact: true }).isDisabled());
+  const buffer = Buffer.from(await page.evaluate(() => {
+    const c = document.createElement("canvas");
+    c.width = 2400;
+    c.height = 1200;
+    const g = c.getContext("2d");
+    for (let x = 0; x < c.width; x++) {
+      g.fillStyle = x % 2 ? "#333" : "#fff";
+      g.fillRect(x, 0, 1, c.height);
+    }
+    return c.toDataURL().split(",")[1];
+  }), "base64");
+  await fileInput.setInputFiles(["A.png", "B.png", "C.png"].map(name => ({ name, mimeType: "image/png", buffer })));
+  await strip.nth(2).waitFor();
+  await tool("redact");
+  await title("打码");
+  const layer = page.locator(".redact-layer");
+  const box = await layer.boundingBox();
+  const drag = async (x, y, w, h) => {
+    await page.mouse.move(box.x + x*box.width, box.y + y*box.height);
+    await page.mouse.down();
+    await page.mouse.move(box.x + (x+w)*box.width, box.y + (y+h)*box.height, { steps: 4 });
+    await page.mouse.up();
+  };
+  await drag(.46, .14, .42, .58);
+  const mosaic = await exportedPixels(1720,600);
+  assert.ok(mosaic.changes < 15 && mosaic.outside === 255, JSON.stringify(mosaic));
+  await act("纯黑遮挡");
+  const solid = await exportedPixels(1720,600);
+  assert.deepEqual(solid, { width: 2400, height: 1200, max: 0, changes: 0, outside: 255 });
+  console.log("PNG", { mosaic, solid });
+  await click(".compare-btn");
+  assert.ok(await layer.isHidden());
+  await click(".compare-btn");
+  assert.ok(await layer.isVisible());
+  await tool("crop");
+  await act("顺时针 90°");
+  const rotated = await exportedPixels(500,1720);
+  assert.deepEqual(rotated, { width: 1200, height: 2400, max: 0, changes: 0, outside: 255 });
+  await act("1:1");
+  const rect = await page.locator(".crop-rect").boundingBox();
+  assert.ok(Math.abs(rect.width - rect.height) < 2);
+  await act("整张图");
+  await act("逆时针 90°");
+  await tool("redact");
+  assert.equal(await page.locator(".redact-box").count(), 1);
+  await page.keyboard.press("Control+k");
+  await page.locator(".fz-input").fill("123");
+  await page.keyboard.press("Backspace");
+  await page.keyboard.press("Escape");
+  assert.equal(await page.locator(".redact-box").count(), 1);
+  await tool("watermark");
+  const mark = page.locator(".side input[type=text]").first();
+  await mark.fill("A only");
+  await strip.nth(1).click();
+  assert.equal(await mark.inputValue(), "");
+  await strip.first().click();
+  assert.equal(await mark.inputValue(), "A only");
+  const steps = await page.locator(".sb-hist").textContent();
+  await page.locator(".doc-list .doc-del").nth(2).click();
+  assert.equal(await page.locator(".sb-hist").textContent(), steps);
+  await click('[aria-label="撤销"]');
+  assert.equal(await mark.inputValue(), "");
+  await click('[aria-label="重做"]');
+  assert.equal(await mark.inputValue(), "A only");
+  await tool("copyedit");
+  await click(".side .btn-primary");
+  await strip.nth(1).click();
+  await tool("watermark");
+  assert.equal(await mark.inputValue(), "A only");
+  await tool("stitch");
+  await page.locator(".batch-row").first().locator('[title="往后挪"]').click();
+  await tool("copyedit");
+  await act("撤掉上次套的");
+  await tool("watermark");
+  assert.equal(await mark.inputValue(), "");
+  await strip.nth(1).click();
+  assert.equal(await mark.inputValue(), "A only");
+  await tool("redact");
+  assert.equal(await page.locator(".redact-box").count(), 1);
+  console.log("Multi-photo isolation, reorder, undo/redo, pinning input focus: OK");
+  await page.setViewportSize({width:375,height:810});
+  await click(".rb-collapse");
+  await click('[data-tab="home"]');
+  await click('[data-ribbon-tab="home"] [data-pin="crop"]');
+  await click(".nav-library");
+  assert.equal(await page.locator(".is-pinned .tool[data-cmd=crop]").count(),1);
+  await click(".is-pinned .tool[data-cmd=crop]");
+  assert.ok(await page.locator(".tool-nav").isHidden());
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 375);
+  await click(".sb-hist");
+  assert.ok(await page.locator(".hist-pop").isVisible());
+  await click(".sb-hist");
+  assert.ok(await page.locator(".hist-pop").isHidden());
+  await page.locator(".doc-list .doc-del").last().click();
+  await page.locator(".doc-list .doc-del").last().click();
+  await page.locator(".dropzone").waitFor();
+  assert.ok(await page.getByText("水平翻转", { exact: true }).isDisabled());
+  assert.deepEqual(errors, []);
+  console.log("Mobile drawer, pinning, history, empty crop: OK");
+} finally {
+  if (errors.length) console.log(errors);
+  await browser.close();
+}

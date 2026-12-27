@@ -1,0 +1,53 @@
+# 图片工作台 · image-tool
+
+在浏览器里压缩、裁剪、打码、调色和批量处理图片。**图片在设备上处理，不需要账号或后端服务。** 工作台包含 226 个工具，使用原生 JavaScript 和 Vite 构建。
+
+A browser-based image editor with 226 local tools. No upload, no account, no backend.
+
+[使用手册](docs/MANUAL.md) · [贡献指南](CONTRIBUTING.md) · [反馈问题](https://github.com/MIZAZA3/image-tool/issues/new/choose) · [参与开发](https://github.com/MIZAZA3/image-tool/pulls)
+
+![深色模式下的图片工作台，左侧工具分类、中间画布、右侧调色参数、底部多图列表](docs/adjust.png)
+
+## 在本地运行
+
+推荐 Node.js 24 和 npm。在终端执行：
+
+```sh
+git clone https://github.com/MIZAZA3/image-tool.git
+cd image-tool
+npm ci
+npm run dev
+```
+
+打开终端显示的地址（默认 [127.0.0.1:5173](http://127.0.0.1:5173/)）。可以先点一张示例图，再按 **Ctrl / ⌘ + K** 搜索工具，也可以拖入自己的图片。
+
+## 试试这些操作
+
+| 想做什么 | 工具 |
+| --- | --- |
+| 把照片压到指定体积 | 图片压缩、PNG 瘦身、JPEG 重编码、格式转换 |
+| 编辑一张图 | 裁剪旋转、色彩调整、图片打码、文字水印 |
+| 同时处理多张图 | 批量处理、套用参数、图片拼接、图片转 PDF |
+| 检查图片 | 图片信息、直方图、图像差异、隐私体检 |
+
+[查看全部工具](docs/MANUAL.md#工具索引) · [导入界面](docs/workspace.png) · [手机裁剪界面](docs/mobile.png)
+
+**处理敏感图片时**，可选择「图片打码 → 纯黑遮挡」，用「打码并下载」导出并打开文件检查。拼接、批量、转 PDF 等工具读取原图，如需继续加工，请重新导入已遮挡的成品。本机自动存档只保留一份最近的编辑，不是完整项目备份。
+
+## 测试和构建
+
+```sh
+npm test
+npm run build
+npm run preview
+```
+
+构建产物位于 `dist/`，应通过 HTTP 服务提供。默认按站点根路径部署，子路径部署还要调整静态资源、PWA 清单和 Service Worker 路径。
+
+## 一起开发
+
+欢迎用 [Issue](https://github.com/MIZAZA3/image-tool/issues) 报告问题或提建议，或 Fork 后提交 Pull Request。适合入门的工作包括补充边界测试、改善键盘操作、优化窄屏排版和完善文档。添加图片算法、修改预览或导出时，请参阅[贡献指南](CONTRIBUTING.md)。
+
+## 许可
+
+项目原创代码采用 [MIT](LICENSE)。第三方依赖、算法移植及示例图片保留各自的许可，详见[第三方声明](THIRD_PARTY_NOTICES.md)。
