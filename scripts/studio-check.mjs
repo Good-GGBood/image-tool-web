@@ -80,10 +80,46 @@ try {
   console.log("PNG", { mosaic, solid });
   await click(".compare-btn");
   assert.ok(await layer.isHidden());
-  await click(".compare-btn");
+  const comparison = page.getByRole("slider", { name: "原图显示比例" });
+  assert.equal(await comparison.getAttribute("aria-valuenow"), "50");
+  const panes = await comparison.evaluate(node => {
+    const panels = [...node.parentElement.querySelectorAll("canvas.preview-grid")];
+    window.previewWrites = 0;
+    return panels.map(c => {
+      const ctx = c.getContext("2d");
+      for (const key of ["drawImage", "putImageData", "clearRect"]) {
+        const fn = ctx[key];
+        ctx[key] = function (...args) {
+          window.previewWrites++;
+          return fn.apply(this, args);
+        };
+      }
+      return ctx.getImageData(Math.round(c.width * .66), Math.round(c.height / 2), 1, 1).data[0];
+    });
+  });
+  assert.ok(panes.length === 2 && panes[0] === 0 && panes[1] > 0, JSON.stringify(panes));
+  await page.keyboard.press("Home");
+  await page.keyboard.press("PageUp");
+  await page.keyboard.press("ArrowRight");
+  assert.equal(await comparison.getAttribute("aria-valuetext"), "原图 11%，处理后 89%");
+  await page.keyboard.press("Delete");
+  await drag(.1, .4, .72, 0);
+  assert.ok(Math.abs(Number(await comparison.getAttribute("aria-valuenow")) - 82) < 1);
+  await comparison.dblclick({ position: { x: 60, y: 32 } });
+  assert.equal(await comparison.getAttribute("aria-valuenow"), "50");
+  assert.equal(await page.evaluate(() => window.previewWrites), 0, "拖动分界线不应重算或重绘任何一侧");
+  await page.keyboard.press("Escape");
+  assert.ok(await page.locator(".compare-btn").evaluate(b => b === document.activeElement));
+  assert.equal(await page.locator(".comparison canvas").evaluate(c => c.width * c.height), 0);
   assert.ok(await layer.isVisible());
+  assert.equal(await page.locator(".redact-box").count(), 1);
   await tool("crop");
+  await click(".compare-btn");
   await act("顺时针 90°");
+  assert.ok(await page.locator(".crop-layer").isHidden());
+  assert.deepEqual(await comparison.locator("canvas").evaluate(c => [c.width, c.height]), [800, 1600]);
+  await click(".compare-btn");
+  assert.ok(await page.locator(".crop-layer").isVisible());
   const rotated = await exportedPixels(500,1720);
   assert.deepEqual(rotated, { width: 1200, height: 2400, max: 0, changes: 0, outside: 255 });
   await act("1:1");

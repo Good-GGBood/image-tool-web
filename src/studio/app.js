@@ -612,7 +612,7 @@ function boot() {
 
     const my = (seq += 1);
     const scroll = force ? ws.side.scrollTop : 0;
-    if (ws.compare !== null && !force) ws.setCompare(null);
+    if (!force) ws.comparison.close();
     if (current && !force) ws.commit(true);
     current?.dispose?.();
     current = null;

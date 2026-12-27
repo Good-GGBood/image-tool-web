@@ -1,6 +1,6 @@
 // 首次打开工具或导入图片时加载。工作台空状态无需解析像素处理管线。
 import { makeCanvas, ctx2d } from "../core/encode.js";
-import { fitPreview, outputSize, paintCheckerboard } from "../core/transform.js";
+import { fitPreview, outputSize } from "../core/transform.js";
 import { canvasRegions } from "../core/redact.js";
 import { exportImage, renderToCanvas, applyPixelEffects } from "../core/pipeline.js";
 import { drawWatermark } from "../core/watermark.js";
@@ -638,21 +638,8 @@ duotonecurve: ws.duotonecurve && !isDuotoneCurveIdentity(ws.duotonecurve) ? ws.d
   // 只有水印，改字号换颜色点半天画面纹丝不动（导出却是对的）。
   if (!isTypesetIdentity(ws.typeset)) drawTypeset(ctx, ws.typeset, pv.width, pv.height);
   // 形状裁切在预览里也得真剪一次 —— 预览不走 renderToCanvas，这里补一遍。
-  // 剪完把棋盘底垫回去（destination-over 只填透明处），不然留透明的看着像丢了画面。
-  if (ws.shape.shape !== "none") {
-    applyShape(ctx, pv.width, pv.height, ws.shape);
-    ctx.save();
-    ctx.globalCompositeOperation = "destination-over";
-    paintCheckerboard(ctx, pv.width, pv.height, 10);
-    ctx.restore();
-  }
-  // 极坐标卷成小行星之后圆外是空的，同样垫一层棋盘，不然看着像画面缺了一块。
-  if (ws.polar.mode !== "none" && !ws.polar.bg) {
-    ctx.save();
-    ctx.globalCompositeOperation = "destination-over";
-    paintCheckerboard(ctx, pv.width, pv.height, 10);
-    ctx.restore();
-  }
+  // 棋盘格由 CSS 托底，取色、历史缩略图都能读到真实的透明度。
+  if (ws.shape.shape !== "none") applyShape(ctx, pv.width, pv.height, ws.shape);
 }
 
 /**

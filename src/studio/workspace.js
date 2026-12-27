@@ -11,12 +11,13 @@ import { toast, statusBar } from "../ui/toast.js";
 import { isImageFile, releaseSource } from "../core/decode.js";
 import { createImportQueue } from "../core/image-import.js";
 import { makeCanvas, ctx2d } from "../core/encode.js";
-import { createState, outputSize, fitPreview, paint, paintCheckerboard, rectToSource, sourceRectToOutput } from "../core/transform.js";
+import { createState, outputSize, fitPreview, paint, rectToSource, sourceRectToOutput } from "../core/transform.js";
 import { emptyStage, icon, iconButton } from "./shell.js";
 import { applyRegions, canvasRegions, sourceRegions } from "../core/redact.js";
 import { createHistory } from "../core/history.js";
 import { remapSnapshot } from "../core/copyedit.js";
 import { formatBytes, baseName, stripExt } from "../core/format.js";
+import { createComparison } from "../ui/comparison.js";
 import { createCropOverlay } from "../ui/crop-overlay.js";
 import { createRedactOverlay } from "../ui/redact-overlay.js";
 import { createSplitOverlay } from "../ui/split-overlay.js";
@@ -116,8 +117,7 @@ export function createWorkspace(host) {
     preview: { width: 0, height: 0, out: { width: 0, height: 0 }, scale: 1 },
     regions: [],
     editor: null,
-    // 前后对比的分界位置 0~1，null 表示不比对
-    compare: null,
+    comparison: createComparison(inner, compareBtn, (ctx, s, pv) => paintSource(ctx, ws.doc, s, pv)),
     status,
     toast,
     // 自定义绘制（拼接页用它画合成结果，替掉单图画布）
@@ -190,43 +190,6 @@ export function createWorkspace(host) {
     paint(ctx, srcCache.canvas, { ...s, crop: { x: c.x * sx, y: c.y * sy, w: c.w * sx, h: c.h * sy } }, pv);
   }
 
-  /** 前后对比：左边重画一遍原样，右边留着当前结果，中间一条分界线 */
-  function paintComparison(ctx, doc, s, pv) {
-    const cut = Math.round(pv.width * ws.compare);
-    if (cut > 0) {
-      // 裁剪与旋转两边保持一致，否则分界线两侧对不上同一块像素
-      ctx.save();
-      ctx.beginPath();
-      ctx.rect(0, 0, cut, pv.height);
-      ctx.clip();
-      paintSource(ctx, doc, s, pv);
-      ctx.restore();
-    }
-    const x = Math.min(pv.width - 1, Math.max(0, cut)) + 0.5;
-    const cy = pv.height / 2;
-    const r = Math.max(9, Math.round(Math.min(pv.width, pv.height) * 0.022));
-    ctx.save();
-    ctx.strokeStyle = "rgba(255,255,255,.92)";
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(x, 0);
-    ctx.lineTo(x, pv.height);
-    ctx.stroke();
-    ctx.fillStyle = "rgba(18,22,31,.82)";
-    ctx.strokeStyle = "rgba(255,255,255,.92)";
-    ctx.beginPath();
-    ctx.arc(x, cy, r, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(x - r * 0.42, cy);
-    ctx.lineTo(x - r * 0.14, cy);
-    ctx.moveTo(x + r * 0.14, cy);
-    ctx.lineTo(x + r * 0.42, cy);
-    ctx.stroke();
-    ctx.restore();
-  }
-
   function renderPreview() {
     const doc = ws.doc;
     if (!doc) {
@@ -243,7 +206,9 @@ export function createWorkspace(host) {
 
     // 自绘面板（留白填充、圆角卡片、镜面倒影、万花筒、贴纸描边、拉直、透视校正、镜头畸变、拼接）画的是加工后的成片，没有"原样"可对照
     compareBtn.hidden = Boolean(ws.drawCustom);
+    canvas.classList.toggle("preview-grid", !ws.drawCustom);
     if (ws.drawCustom) {
+      ws.comparison.close();
       ws.drawCustom();
       paintOverlays();
       emit("preview", { preview: ws.preview });
@@ -268,11 +233,10 @@ export function createWorkspace(host) {
     ws.preview = { width: pv.width, height: pv.height, out, scale: (pv.width * k) / out.width };
 
     const ctx = canvas.getContext("2d");
-    paintCheckerboard(ctx, pv.width, pv.height, 10);
     paintSource(ctx, doc, s, pv);
     if (ws.regions.length) applyRegions(ctx, canvasRegions(ws.regions, s, pv));
     ws.editor.paintEffects(ws, ctx, pv, out);
-    if (ws.compare !== null) paintComparison(ctx, doc, s, pv);
+    ws.comparison.refresh(s, pv);
 
     paintOverlays();
     emit("preview", { preview: ws.preview, state: s, out });
@@ -764,9 +728,7 @@ export function createWorkspace(host) {
     ws.stamp.src = d?.logo ?? null;
     ws.double.src = d?.topImage ?? null;
     applySnapshot(snap, true);
-    ws.compare = null;
-    compareBtn.setAttribute("aria-pressed", "false");
-    compareBtn.classList.remove("is-on");
+    ws.comparison.close();
     if (!d) historyList.close();
     if (!d) srcCache = { doc: null, canvas: null, scale: 0 };
     // 先用单图生成新文档的首步缩略图，不要用上个面板缓存的多图排版。
@@ -876,48 +838,12 @@ export function createWorkspace(host) {
   });
 
   // ---------- 前后对比 ----------
-  let suspendedOverlay = null;
-  ws.setCompare = (v) => {
-    if (v !== null && ws.compare === null) {
-      suspendedOverlay = Object.keys(overlays).find((key) => !overlays[key].layer.hidden);
+  compareBtn.addEventListener("click", () => {
+    if (ws.comparison.active) ws.comparison.close();
+    else if (ws.doc && !ws.drawCustom) {
+      ws.comparison.open(ws.previewMode === "full" ? cropView() : ws.state, ws.preview);
     }
-    ws.compare = v === null ? null : Math.min(1, Math.max(0, v));
-    compareBtn.setAttribute("aria-pressed", String(ws.compare !== null));
-    compareBtn.classList.toggle("is-on", ws.compare !== null);
-    if (ws.compare !== null) hideOverlays(null); // 分界线与裁剪框抢同一块画布，只能显示一个
-    if (ws.compare === null && suspendedOverlay) {
-      const name = suspendedOverlay;
-      suspendedOverlay = null;
-      showOverlay(name);
-    }
-    ws.render();
-  };
-  ws.toggleCompare = () => ws.setCompare(ws.compare === null ? 0.5 : null);
-  compareBtn.addEventListener("click", () => ws.toggleCompare());
-
-  let dragging = null;
-  const cutFromEvent = (e) => {
-    const r = canvas.getBoundingClientRect();
-    return r.width ? (e.clientX - r.left) / r.width : 0.5;
-  };
-  canvas.addEventListener("pointerdown", (e) => {
-    if (ws.compare === null) return;
-    dragging = e.pointerId;
-    // 合成事件（测试与自动化）没有真实指针，捕获会抛 NotFoundError；捕获失败不影响拖动
-    try { canvas.setPointerCapture(e.pointerId); } catch { /* 没真指针就当没捕获 */ }
-    ws.setCompare(cutFromEvent(e));
   });
-  canvas.addEventListener("pointermove", (e) => {
-    if (dragging !== e.pointerId) return;
-    ws.setCompare(cutFromEvent(e));
-  });
-  const endDrag = (e) => {
-    if (dragging !== e.pointerId) return;
-    dragging = null;
-    if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId);
-  };
-  canvas.addEventListener("pointerup", endDrag);
-  canvas.addEventListener("pointercancel", endDrag);
 
   // ---------- 浮层（裁剪框 / 打码框 / 切分线）----------
   const overlays = {};

@@ -115,7 +115,7 @@ export function createRedactOverlay(host, canvas, onChange) {
   layer.addEventListener("pointercancel", endDrag);
 
   document.addEventListener("keydown", (e) => {
-    if (drag || layer.hidden || e.defaultPrevented || e.target?.isContentEditable ||
+    if (drag || layer.hidden || layer.closest(".is-comparing") || e.defaultPrevented || e.target?.isContentEditable ||
         document.querySelector("dialog[open], .fz-backdrop:not([hidden])") ||
         /^(INPUT|TEXTAREA|SELECT)$/.test(e.target?.tagName)) return;
     if ((e.key === "Delete" || e.key === "Backspace") && selected >= 0 && regions[selected]) {

@@ -179,6 +179,59 @@ kbd {
 }
 .stage-inner { position: relative; line-height: 0; box-shadow: 0 5px 26px rgb(29 25 49 / .13); }
 #stage canvas { display: block; touch-action: none; background: white; }
+#stage canvas.preview-grid {
+  background: repeating-conic-gradient(#e8e9ee 0 25%, white 0 50%) 0 0 / 18px 18px;
+}
+.stage-inner.is-comparing > :is(.crop-layer, .redact-layer, .split-layer) { display: none; }
+.comparison {
+  position: absolute;
+  inset: 0;
+  cursor: ew-resize;
+  touch-action: none;
+  user-select: none;
+  container: comparison / size;
+}
+.comparison > canvas {
+  width: 100%;
+  height: 100%;
+  clip-path: inset(0 calc(100% - var(--cut)) 0 0);
+}
+.compare-line {
+  position: absolute;
+  inset: 0 auto 0 var(--cut);
+  width: 2px;
+  background: white;
+  box-shadow: 0 0 4px #15143270;
+  transform: translateX(-50%);
+}
+.compare-line::after, .comparison span {
+  color: white;
+  position: absolute;
+  background: #201e38d9;
+  border-radius: 6px;
+  box-shadow: 0 2px 6px #15143230;
+}
+.compare-line::after {
+  content: "‹  ›";
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 32px;
+  border: 2px solid white;
+  border-radius: 50%;
+  text-align: center;
+  font: 600 20px/28px system-ui;
+  white-space: pre;
+}
+.comparison span { top: 10px; padding: 4px 8px; font-size: 12px; line-height: 1.4; }
+.comparison .before { left: 10px; }
+.comparison .after { right: 10px; }
+@container comparison (width < 320px) or (height < 100px) {
+  .comparison span { display: none; }
+}
+@container comparison (width < 48px) or (height < 48px) {
+  .compare-line::after { display: none; }
+}
 #stage.is-drag::after { content:""; position:absolute; inset:8px; border-radius:16px; border:2px dashed var(--accent); background: color-mix(in srgb, var(--accent) 9%, transparent); pointer-events:none; z-index: 8; }
 .welcome { position: absolute; inset: 0; display: flex; overflow: auto; padding: 32px 24px 40px; }
 .welcome-content { width: min(100%, 628px); margin: auto; }
