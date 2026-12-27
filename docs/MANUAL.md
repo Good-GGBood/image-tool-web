@@ -849,12 +849,13 @@ mozjpeg 额外算最优哈夫曼表、写渐进式、在量化表上做 trellis 
 
 高质量反被拖大是因为 trellis 在这个区间找不到更好的量化表，却还是把系数写得更碎。
 所以面板固定 55/65/75/85 四档、每档只跟浏览器同质量比 —— 拿 mozjpeg 的 q55 去比浏览器的 q82
-就会得出"小了六成"的假结论。6MP 的图整轮约 4 秒，且 wasm 是同步调用、让不出主线程，
-面板里写明了会顿一下。
+就会得出"小了六成"的假结论。
+
+**后台编码**适用于「JPEG 重编码」「PNG 瘦身」和 oxipng 再压缩。支持 Worker、OffscreenCanvas 和 createImageBitmap 时，面板在单独线程里逐档计算。JPEG 各档共用一次白底合成的像素，PNG 各档复用读取到的像素。点击「取消计算」、切图或关闭面板会释放任务，旧图的结果不会替代新图。浏览器限制 Worker 时仍可在页面中计算，正在进行的同步编码需要先结束。oxipng 的结果只有在文件变小时才会替换当前档。
 
 **AVIF 双路径。** 优先用浏览器原生 `canvas.convertToBlob('image/avif')`；
 不支持时（比如某些 Chromium 构建）动态加载 `src/core/avif-wasm.js` 里的单线程 WASM 编码器，
-3.5MB 只在用户真的选 AVIF 时才下载。
+编码时按需初始化，生产环境的离线安装也会预缓存该模块。
 
 单线程是刻意的：`@jsquash/avif` 自带的 `encode.js` 会探测 `SharedArrayBuffer`，
 支持就跳到多线程版，打包结果里同时出现两份 3.4MB 的 wasm，`dist` 直接胖一倍。

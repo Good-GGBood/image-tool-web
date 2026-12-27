@@ -32,13 +32,18 @@ async function loadMoz() {
  * @returns {Promise<Blob>}
  */
 export async function encodeJpegMozjpeg(canvas, quality = 75) {
-  const encode = await loadMoz();
   const flat = makeCanvas(canvas.width, canvas.height);
   const fctx = ctx2d(flat);
   fctx.fillStyle = "#ffffff";
   fctx.fillRect(0, 0, flat.width, flat.height);
   fctx.drawImage(canvas, 0, 0);
   const img = fctx.getImageData(0, 0, flat.width, flat.height);
+  return encodeJpegPixels(img, quality);
+}
+
+/** 多档比较时复用同一份已经铺过白底的像素。 */
+export async function encodeJpegPixels(img, quality) {
+  const encode = await loadMoz();
   const buf = await encode(img, quality);
   return new Blob([buf], { type: "image/jpeg" });
 }

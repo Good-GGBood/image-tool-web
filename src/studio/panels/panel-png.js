@@ -1,9 +1,7 @@
 // PNG 瘦身：浏览器自带的 PNG 编码器只有一条路，体积降不下来。
 // 这里把几种重编码档位都算一遍，把体积摆出来让人自己挑。
 
-import { outputSize } from "../../core/transform.js";
-import { encodePngOptimized, squeezePng, LEVELS } from "../../core/png.js";
-import { encodeCanvas } from "../../core/encode.js";
+import { codecTask } from "../codec-task.js";
 import { formatBytes, formatPct, stripExt, baseName } from "../../core/format.js";
 import { el } from "../../ui/dom.js";
 import { group, primaryBtn, ghostBtn, hint, statRow } from "../controls.js";
@@ -21,7 +19,6 @@ export function pngPanel(ws) {
     build() {
       /** { size:"W × H", original:number(字节), rows:[{key,label,size,blob}] } */
       let result = null;
-      let busy = false;
       let level = "lossless";
 
       const list = el("div.png-rows");
@@ -30,11 +27,14 @@ export function pngPanel(ws) {
       const calcBtn = primaryBtn("重新算一遍", () => refresh());
       const squeezeBtn = ghostBtn("再用 oxipng 压一次", () => squeeze());
 
+      const task = codecTask(ws, calcBtn, goBtn, syncGo);
       const current = () => result?.rows.find((r) => r.key === level) ?? null;
 
       function syncGo() {
         const row = current();
+        const busy = task.busy();
         goBtn.disabled = !row || busy;
+        calcBtn.disabled = !ws.doc;
         goBtn.textContent = row ? `按「${row.label}」下载 · ${formatBytes(row.size)}` : "按这一档下载";
         squeezeBtn.disabled = !current() || busy;
       }
@@ -83,7 +83,7 @@ export function pngPanel(ws) {
       function paintStats() {
         const row = current();
         if (!result || !row) {
-          stats.replaceChildren(statRow("提示", "先选一张图片"));
+          stats.replaceChildren(statRow("提示", ws.doc ? "点击「重新算一遍」进行比较" : "先选一张图片"));
           return;
         }
         stats.replaceChildren(
@@ -94,49 +94,25 @@ export function pngPanel(ws) {
       }
 
       async function refresh() {
-        if (!ws.doc) {
+        if (task.busy()) {
+          task.cancel();
+        } else if (ws.doc) {
           result = null;
-          paintRows();
-          paintStats();
-          syncGo();
-          return;
+          list.replaceChildren(hint("正在比较各档体积…"));
+          stats.replaceChildren();
+          await task.start("png", () => currentCanvas(ws), value => { result = value; });
         }
-        if (busy) return;
-        busy = true;
+        paintRows();
+        paintStats();
         syncGo();
-        list.replaceChildren(el("div.hint", { text: "正在重编码…" }));
-        ws.status.show("正在重编码 PNG…");
-        try {
-          const out = outputSize(ws.state);
-          const canvas = currentCanvas(ws);
-          // 浏览器自带编码器的结果当基准。这里不能写 canvas.toBlob ——
-          // currentCanvas 给的是 OffscreenCanvas，它只有 convertToBlob。
-          const original = await encodeCanvas(canvas, { format: "png" });
-          const rows = [];
-          for (const lv of LEVELS) {
-            const res = await encodePngOptimized(canvas, { colors: lv.colors });
-            rows.push({ ...lv, size: res.blob.size, blob: res.blob });
-          }
-          result = { size: `${out.width} × ${out.height}`, original: original.size, rows };
-          paintRows();
-          paintStats();
-          syncGo();
-          ws.status.done("算好了");
-        } catch (err) {
-          ws.toast(`重编码失败：${err.message}`, { type: "error" });
-          ws.status.error("重编码失败");
-        } finally {
-          busy = false;
-          syncGo();
-        }
       }
 
       function run() {
         const row = current();
-        if (!row) return;
+        if (!row || !ws.doc || task.busy()) return;
         const base = stripExt(baseName(ws.doc.file?.name || "image")) || "image";
         download(row.blob, `${base}-${row.key === "lossless" ? "min" : row.key}.png`);
-        ws.status.done(`已导出 ${formatBytes(row.size)}`);
+        ws.toast(`已导出 ${formatBytes(row.size)}`);
       }
 
       /**
@@ -145,34 +121,21 @@ export function pngPanel(ws) {
        */
       async function squeeze() {
         const row = current();
-        if (!row || busy) return;
-        busy = true;
-        syncGo();
-        ws.status.show("正在用 oxipng 重压…");
-        try {
-          const before = row.size;
-          const blob = await squeezePng(row.blob, { level: 2 });
+        if (!row || task.busy()) return;
+        await task.start("oxipng", () => row.blob, blob => {
+          if (blob.size >= row.size) {
+            ws.toast("重压后没有变小，已保留原来的文件。");
+            return;
+          }
+          ws.toast("又省了 " + formatBytes(row.size - blob.size));
           row.blob = blob;
           row.size = blob.size;
           paintRows();
           paintStats();
-          const saved = before - blob.size;
-          ws.status.done(saved > 0 ? `又省了 ${formatBytes(saved)}` : "这一张没得省了");
-        } catch (err) {
-          ws.toast(`oxipng 重压失败：${err.message}`, { type: "error" });
-          ws.status.error("重压失败");
-        } finally {
-          busy = false;
-          syncGo();
-        }
+        });
       }
 
-      // 只跟换图和换选中的图。preview 每拖一下滑杆就响一次，
-      // 四档量化跑一遍要一两秒 —— 改了参数点「重新算一遍」。
-      const onImage = () => refresh();
-      const off1 = ws.on("load", onImage);
-      const off2 = ws.on("select", onImage);
-
+      // 工作区在更换图片时重建面板。旧面板销毁后不应继续计算。
       paintRows();
       paintStats();
       syncGo();
@@ -185,10 +148,7 @@ export function pngPanel(ws) {
           group("结果", stats),
           group("带走", goBtn, hint(NOTE)),
         ],
-        dispose() {
-          off1();
-          off2();
-        },
+        dispose: task.cancel,
       };
     },
   };

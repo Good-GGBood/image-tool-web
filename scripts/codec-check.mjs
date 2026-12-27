@@ -46,6 +46,17 @@ async function decode(bytes) {
 }
 
 try {
+  await page.addInitScript(() => {
+    const stats = window.codecWorkers = { started: 0, completed: 0, stopped: 0 };
+    window.Worker = class extends Worker {
+      constructor(...args) {
+        super(...args);
+        stats.started++;
+        this.addEventListener("message", e => { if (e.data.result) stats.completed++; });
+      }
+      terminate() { stats.stopped++; super.terminate(); }
+    };
+  });
   await page.goto(studioUrl() + "?tool=apng");
   const red = await image("red.png", 1, 1, "#ff0000");
   const blue = await image("blue.png", 1, 1, "#0000ff80");
@@ -73,8 +84,36 @@ try {
   const png = await download(side.getByRole("button", { name: /按「无损」下载/ }));
   assert.equal(inspectPng(png).truncated, false);
   assert.deepEqual(await decode(png), [1, 1, 0, 0, 255, 128]);
+  await side.getByText("再用 oxipng 压一次").click();
+  await page.waitForFunction(() => window.codecWorkers.completed === 2);
+  const squeezed = await download(side.getByRole("button", { name: /按「无损」下载/ }));
+  assert.ok(squeezed.length <= png.length);
+  assert.deepEqual(await decode(squeezed), [1, 1, 0, 0, 255, 128]);
+  assert.deepEqual(await page.evaluate(() => window.codecWorkers), { started: 2, completed: 2, stopped: 2 });
+  console.log("PNG 和 oxipng 后台计算、释放、体积与浏览器解码通过");
+
+  await page.goto(studioUrl() + "?tool=jpeg");
+  const green = await image("green.png", 96, 48, "#00ff00");
+  await input.setInputFiles([red, green]);
+  await docs.nth(1).waitFor();
+  await docs.nth(1).click();
+  await side.getByText("96 × 48").waitFor();
+  const jpegButton = side.getByRole("button", { name: /按质量 75 下载/ });
+  const jpeg = await download(jpegButton);
+  const [w, h, r, g, b] = await decode(jpeg);
+  assert.deepEqual([w, h], [96, 48]);
+  assert.ok(g > 245 && r < 10 && b < 10);
+  const stats = await page.evaluate(() => window.codecWorkers);
+  assert.ok(stats.completed > 0);
+  assert.equal(stats.started, stats.stopped);
+  await side.getByText("重新算一遍").evaluate(button => { button.click(); button.click(); });
+  assert.ok(await side.getByText("按这一档下载").isDisabled());
+  await page.evaluate(() => { window.Worker = undefined; });
+  await side.getByRole("button", { name: "重新算一遍" }).click();
+  await jpegButton.waitFor();
+  assert.deepEqual(await page.evaluate(() => window.codecWorkers), stats);
   assert.deepEqual(errors, []);
-  console.log("1×1 半透明 PNG 实际下载和浏览器解码通过");
+  console.log("JPEG 切图、输出像素、取消与无 Worker 回退通过");
 } finally {
   await browser.close();
 }

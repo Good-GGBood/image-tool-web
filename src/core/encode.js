@@ -26,7 +26,7 @@ export function ctx2d(canvas) {
   return ctx;
 }
 
-function canvasToBlob(canvas, type, quality) {
+export function canvasToBlob(canvas, type, quality) {
   if (typeof canvas.convertToBlob === "function") {
     return canvas.convertToBlob({ type, quality });
   }

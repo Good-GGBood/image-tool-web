@@ -28,6 +28,10 @@ async function loadOxipng() {
  */
 export async function encodePngOptimized(canvas, { colors = 0 } = {}) {
   const img = ctx2d(canvas).getImageData(0, 0, canvas.width, canvas.height);
+  return encodePngPixels(img, colors);
+}
+
+export async function encodePngPixels(img, colors) {
   return { blob: await packPng([img], { colors }), colors };
 }
 
