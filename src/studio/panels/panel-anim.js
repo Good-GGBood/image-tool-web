@@ -1,132 +1,113 @@
-// 动图 GIF：把底部列表的每张图当一帧，写成一个循环播放的 GIF。
-// 与「收一份成 GIF」不同，这里要的是多帧和节奏，所以单独一个面板。
-
+// GIF 和 APNG 共用帧顺序、节奏和画幅。保留两个工具入口与各自的画质选项。
 import { el } from "../../ui/dom.js";
 import { formatBytes, stripExt, baseName } from "../../core/format.js";
-import { DEFAULT as ANIM_DEFAULT, encodeAnimatedGif } from "../../core/anim.js";
-import { makeCanvas, ctx2d } from "../../core/encode.js";
-import { download } from "../workspace.js";
-import { field, group, chips, slider, primaryBtn, statRow, hint } from "../controls.js";
+import { field, group, chips, slider, statRow, hint } from "../controls.js";
+import { exportJob } from "../export-job.js";
+import { animationTask, frameSize } from "../animation-task.js";
 
-/** 等比例缩到统一画幅里，居中、透明补边 —— 帧尺寸必须一致，GIF 没有逐帧尺寸。 */
-function toFrame(doc, width, height) {
-  const c = makeCanvas(width, height);
-  const ctx = ctx2d(c);
-  const k = Math.min(width / doc.width, height / doc.height);
-  const dw = Math.max(1, Math.round(doc.width * k));
-  const dh = Math.max(1, Math.round(doc.height * k));
-  ctx.drawImage(doc.source, Math.round((width - dw) / 2), Math.round((height - dh) / 2), dw, dh);
-  return ctx.getImageData(0, 0, width, height);
-}
+const RATES = [["500", "2 帧/秒"], ["200", "5 帧/秒"], ["100", "10 帧/秒"], ["60", "≈16 帧/秒"]];
+const QUALITY = [["0", "无损"], ["256", "256 色"], ["64", "64 色"]];
 
-const RATES = [
-  [500, "2 帧/秒"],
-  [200, "5 帧/秒"],
-  [100, "10 帧/秒"],
-  [60, "≈16 帧/秒"],
-];
+export const animPanel = ws => animationPanel(ws, "gif");
+export const apngPanel = ws => animationPanel(ws, "apng");
 
-const EDGE = 720;
-
-const NOTE =
-  "GIF 只有 256 色，也没有逐帧不同的画幅：所有帧会被等比缩进同一个画幅，超过的用透明补边。";
-
-export function animPanel(ws) {
+function animationPanel(ws, format) {
+  const gif = format === "gif";
   return {
-    title: "动图 GIF",
-    desc: "底部列表的每张图当一帧，按顺序循环播放。帧率与循环都在这里设。",
+    title: gif ? "动图 GIF" : "动图 APNG",
+    desc: gif ? "按底部顺序合成动图，最多 256 色。需要保留半透明时可用「动图 APNG」。"
+      : "按底部顺序合成动图。无损模式可保留渐变和半透明，部分聊天软件只显示首帧。",
     build() {
-      const opts = { ...ANIM_DEFAULT, maxEdge: EDGE };
+      const opts = { format, maxEdge: 720, delay: 200, plays: 0, maxColors: 256, colors: 0 };
       const info = el("div.stats");
-
-      const rateChips = chips(RATES.map(([ms, label]) => [String(ms), label]), String(opts.delay), (key) => {
+      const rateChips = chips(RATES, String(opts.delay), key => {
+        delay.value = key;
         opts.delay = Number(key);
         refresh();
       });
-
+      const delay = el("input", {
+        type: "number", min: 20, max: 60000, step: gif ? 10 : 1, required: true, value: opts.delay,
+        oninput: () => {
+          rateChips.set(delay.value);
+          if (!delay.validity.valid) return;
+          opts.delay = delay.valueAsNumber;
+          refresh();
+        },
+      });
+      const plays = el("input", {
+        type: "number", min: 0, max: gif ? 65536 : 4294967295, step: 1, required: true, value: opts.plays,
+        oninput: () => {
+          if (!plays.validity.valid) return;
+          opts.plays = plays.valueAsNumber;
+          refresh();
+        },
+      });
       const edge = slider({
-        min: 120, max: 1600, step: 20, value: opts.maxEdge,
-        format: (v) => `${v}px`,
-        onInput: (v) => { opts.maxEdge = v; refresh(); },
+        min: 120, max: 1600, step: 20, value: opts.maxEdge, format: v => v + "px",
+        onInput: v => { opts.maxEdge = v; refresh(); },
       });
-
-      const colors = slider({
-        min: 2, max: 256, step: 2, value: opts.maxColors,
-        format: (v) => `${v} 色`,
-        onInput: (v) => { opts.maxColors = v; },
-      });
-
-      /** 统一画幅：按最大帧的长边算，等比缩到 maxEdge 以内 */
-      function frameSize() {
-        if (!ws.docs.length) return { width: 0, height: 0 };
-        const maxW = Math.max(...ws.docs.map((d) => d.width));
-        const maxH = Math.max(...ws.docs.map((d) => d.height));
-        const k = Math.min(1, opts.maxEdge / Math.max(maxW, maxH));
-        return { width: Math.max(1, Math.round(maxW * k)), height: Math.max(1, Math.round(maxH * k)) };
+      function quality() {
+        if (!gif) return group("画质",
+          chips(QUALITY, String(opts.colors), key => { opts.colors = Number(key); refresh(); }),
+          hint("无损模式保留整帧 RGBA。减少颜色后会尝试只写变化区域，文件大小取决于画面。"));
+        const colors = slider({
+          min: 2, max: 256, step: 2, value: opts.maxColors, format: v => v + " 色",
+          onInput: v => { opts.maxColors = v; refresh(); },
+        });
+        return group("画质", field("颜色数", colors.input, colors.out),
+          hint("透明区域会占用一格颜色。透明度通道小于 128 的像素会完全透明，其余完全不透明。"));
       }
 
       function refresh() {
         if (!ws.docs.length) {
-          info.replaceChildren(statRow("提示", "先拖几张图片进来"));
+          info.replaceChildren(statRow("提示", "请先导入至少两张图片"));
           return;
         }
-        const { width, height } = frameSize();
-        const sec = (ws.docs.length * opts.delay) / 1000;
-        info.replaceChildren(
-          statRow("帧数", `${ws.docs.length} 帧`),
-          statRow("画幅", `${width} × ${height}`),
-          statRow("时长", `${sec.toFixed(2)} 秒`),
-          statRow("帧率", `${(1000 / opts.delay).toFixed(1)} 帧/秒`),
-        );
+        const { width, height } = frameSize(ws.docs, opts.maxEdge);
+        const sec = ws.docs.length * opts.delay / 1000;
+        const rows = [
+          statRow("帧数", ws.docs.length + " 帧"),
+          statRow("画幅", width + " × " + height),
+          statRow("每轮时长", sec.toFixed(2) + " 秒"),
+          statRow("播放", opts.plays ? opts.plays + " 次" : "无限循环"),
+          statRow("帧率", (1000 / opts.delay).toFixed(1) + " 帧/秒"),
+          statRow("压缩", gif ? opts.maxColors + " 色" : opts.colors ? opts.colors + " 色 + 帧间差分" : "无损真彩"),
+        ];
+        const pixels = width * height * ws.docs.length;
+        if (pixels > 80_000_000) rows.push(statRow("提醒",
+          "仅帧像素就需要约 " + formatBytes(pixels * 4) + "，建议调小长边"));
+        info.replaceChildren(...rows);
       }
 
-      let busy = false;
-
-      async function build() {
-        if (busy || ws.docs.length < 2) return;
-        busy = true;
-        exportBtn.disabled = true;
-        copy.textContent = "";
-        ws.status.show(`正在编码 ${ws.docs.length} 帧…`);
-        try {
-          const { width, height } = frameSize();
-          const frames = ws.docs.map((d) => toFrame(d, width, height));
-          const blob = await encodeAnimatedGif(frames, opts);
-          const base = stripExt(baseName(ws.docs[0].file.name)) || "anim";
-          download(blob, `${base}-anim.gif`);
-          copy.textContent = `已导出 ${formatBytes(blob.size)} · ${ws.docs.length} 帧`;
-          ws.status.done(`已导出 ${formatBytes(blob.size)}`);
-        } catch (err) {
-          ws.toast(`编码失败：${err.message}`, { type: "error" });
-          ws.status.error("编码失败");
-        } finally {
-          busy = false;
-          exportBtn.disabled = ws.docs.length < 2;
-        }
-      }
-
-      const copy = el("div.hint");
-      const exportBtn = primaryBtn("编成动图并下载", () => build());
-
-      function syncBtn() {
-        exportBtn.disabled = busy || ws.docs.length < 2;
-        refresh();
-      }
-
-      const onDocs = () => syncBtn();
-      const offDocs = ws.on("docs", onDocs);
-      const offLoad = ws.on("load", onDocs);
-
-      syncBtn();
+      const job = exportJob(ws, {
+        title: gif ? "编成动图并下载" : "编成 APNG 并下载",
+        minDocs: 2,
+        valid: () => delay.reportValidity() && plays.reportValidity(),
+        async execute({ docs, signal, update }) {
+          const settings = { ...opts };
+          const base = stripExt(baseName(docs[0].file.name)) || "anim";
+          const { blob, full } = await animationTask(docs, settings, signal, update);
+          const note = "已导出 " + formatBytes(blob.size) + " · " + docs.length + " 帧" +
+            (gif ? "" : " · 自检通过，" + full + " 帧整幅") +
+            (settings.plays ? " · 播放 " + settings.plays + " 次" : " · 无限循环");
+          return { blob, name: base + "-anim." + (gif ? "gif" : "png"), note };
+        },
+      });
+      const offDocs = ws.on("docs", refresh);
+      const offLoad = ws.on("load", refresh);
+      refresh();
 
       return {
         nodes: [
-          group("帧", hint("左边有几张图就有几帧，列表顺序就是播放顺序。")),
-          group("节奏", rateChips, field("长边", edge.input, edge.out)),
-          group("画质", field("颜色数", colors.input, colors.out), hint(NOTE)),
-          group("结果", info, exportBtn, copy),
+          group("帧", hint("至少两张图片，每张一帧。可在底部排列顺序，画幅不同时居中补透明边。")),
+          group("节奏", rateChips, field("每帧时长（毫秒）", delay), field("播放次数", plays),
+            hint("每帧 20 到 60000 毫秒" + (gif ? "，以 10 毫秒递增" : "") + "。播放次数填 0 表示无限循环。")),
+          group("画幅", field("长边", edge.input, edge.out)),
+          quality(),
+          group("结果", info, job.progress, job.button),
         ],
         dispose() {
+          job.dispose();
           offDocs();
           offLoad();
         },

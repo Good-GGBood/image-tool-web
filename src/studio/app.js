@@ -63,7 +63,7 @@ const PANEL_LOADERS = {
   perspective: () => import("./panels/panel-perspective.js").then((m) => m.perspectivePanel),
   lens: () => import("./panels/panel-lens.js").then((m) => m.lensPanel),
   anim: () => import("./panels/panel-anim.js").then((m) => m.animPanel),
-  apng: () => import("./panels/panel-apng.js").then((m) => m.apngPanel),
+  apng: () => import("./panels/panel-anim.js").then((m) => m.apngPanel),
   apngsplit: () => import("./panels/panel-apngsplit.js").then((m) => m.apngSplitPanel),
   photomosaic: () => import("./panels/panel-photomosaic.js").then((m) => m.photoMosaicPanel),
   timeline: () => import("./panels/panel-timeline.js").then((m) => m.timelinePanel),

@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import { inspectPng } from "../src/core/pnginfo.js";
 import { inspectApng } from "../src/core/apng.js";
 import { framePngs } from "../src/core/apngsplit.js";
+import { readGifFrames } from "../src/core/gifdecode.js";
 import { launchBrowser, studioUrl } from "./browser.mjs";
 
 const browser = await launchBrowser();
@@ -54,6 +55,7 @@ try {
         stats.started++;
         this.addEventListener("message", e => { if (e.data.result) stats.completed++; });
       }
+      postMessage(...args) { if (!window.holdEncoding) super.postMessage(...args); }
       terminate() { stats.stopped++; super.terminate(); }
     };
   });
@@ -76,7 +78,45 @@ try {
   const { frames } = framePngs(animation);
   assert.deepEqual(await decode(frames[0].png), [1, 1, 255, 0, 0, 255]);
   assert.deepEqual(await decode(frames[1].png), [1, 1, 0, 0, 255, 128]);
+  assert.deepEqual(await page.evaluate(() => window.codecWorkers), { started: 1, completed: 1, stopped: 1 });
   console.log("APNG 两帧像素、透明度、总播放次数和每帧时长均通过");
+
+  await page.goto(studioUrl() + "?tool=anim");
+  const gifButton = side.getByRole("button", { name: "编成动图并下载" });
+  await input.setInputFiles(red);
+  await docs.first().waitFor();
+  assert.ok(await gifButton.isDisabled());
+  const clear = await image("transparent.png", 1, 1, "transparent");
+  await input.setInputFiles(clear);
+  await docs.nth(1).waitFor();
+  const delay = side.getByLabel("每帧时长（毫秒）");
+  await delay.fill("137");
+  await gifButton.click();
+  assert.ok(await delay.evaluate(el => el.validity.stepMismatch && el === document.activeElement));
+  await delay.fill("140");
+  await side.getByLabel("播放次数").fill("4");
+  let downloads = 0;
+  page.on("download", () => downloads++);
+  await page.evaluate(() => { window.holdEncoding = true; });
+  await gifButton.click();
+  await page.waitForFunction(() => window.codecWorkers.started === 1);
+  await docs.first().focus();
+  await page.keyboard.press("Alt+End");
+  await side.getByText("已取消，未下载文件。").waitFor();
+  assert.equal(downloads, 0);
+  assert.deepEqual(await page.evaluate(() => window.codecWorkers), { started: 1, completed: 0, stopped: 1 });
+  await page.evaluate(() => { window.holdEncoding = false; });
+  const gif = await readGifFrames(await download(gifButton));
+  assert.equal(gif.loop, 3);
+  assert.deepEqual(gif.frames.map(f => f.delay), [14, 14]);
+  assert.deepEqual(Array.from(gif.frames[0].data), [0, 0, 0, 0]);
+  assert.deepEqual(Array.from(gif.frames[1].data), [255, 0, 0, 255]);
+  assert.deepEqual(await page.evaluate(() => window.codecWorkers), { started: 2, completed: 1, stopped: 2 });
+  await page.evaluate(() => { window.Worker = undefined; });
+  const fallback = await readGifFrames(await download(gifButton));
+  assert.deepEqual(fallback, gif);
+  assert.equal(downloads, 2);
+  console.log("GIF 单帧禁用、时长校验、重排取消、帧顺序、透明度、循环和无 Worker 回退通过");
 
   await page.goto(studioUrl() + "?tool=png");
   await input.setInputFiles(blue);
