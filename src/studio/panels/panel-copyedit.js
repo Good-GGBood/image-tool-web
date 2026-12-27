@@ -13,7 +13,7 @@ import { SIZE_BOUND_LABELS } from "../../core/copyedit.js";
 import { describeActive } from "../../core/applyall.js";
 import { field, ghostBtn, group, hint, primaryBtn, statRow } from "../controls.js";
 import { el } from "../../ui/dom.js";
-import { effectDefaults } from "../workspace.js";
+import { effectDefaults } from "../editor.js";
 
 export function copyEditPanel(ws) {
   return {

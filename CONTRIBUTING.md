@@ -18,6 +18,7 @@
 | `src/core/pipeline.js` | 像素管线和单图导出 |
 | `src/studio/app.js` | 工具注册、分区、动态导入 |
 | `src/studio/workspace.js` | 图片列表、预览、参数快照、撤销、导出 |
+| `src/studio/editor.js` | 首次导图或打开工具时初始化的效果参数、预览管线、导出画布与参数还原 |
 | `src/studio/panels/` | 工具参数面板。返回节点和清理函数。 |
 | `src/studio/ribbon.js`、`src/studio/shell.js` | 侧栏、抽屉、快捷入口、导入区 |
 | `src/ui/`、`styles/` | 浮层、通知、存储、主题和响应式样式 |
@@ -35,6 +36,7 @@ npm run preview -- --port 5261 --strictPort
 
 ```sh
 npm run check:studio -- 5261
+npm run check:startup -- 5261
 npm run check:storage -- 5261
 npm run check:export -- 5261
 npm run check:offline -- 5261
@@ -48,6 +50,7 @@ npm run memcheck -- 5261 --rounds 4
 浏览器测试依赖已锁定的 playwright-core 和本机 Chrome / Chromium。若浏览器安装在非标准目录，请将环境变量 `CHROME_PATH` 设为其可执行文件路径，也可执行 `npx playwright-core install chromium`。测试使用临时浏览器上下文与合成数据，不需要上传个人图片。
 
 - `check:studio`：真实下载、解码并检查 PNG 像素，覆盖打码、旋转、切图、历史和移动抽屉。
+- `check:startup` 在生产构建下隔离离线缓存，检查首页脚本、按需创建的分区按钮及首次导入时的编辑模块加载。
 - `check:storage` 在隔离的浏览器环境验证 IndexedDB 存档、刷新恢复、暂停、删除和损坏数据恢复。
 - `check:codec` 核对实际 GIF、PNG、APNG、JPEG 下载像素及动画参数，并检查后台线程的释放、取消和兼容回退。
 - `check:layout` 用合成图验证 PDF 页面和图像尺寸、JPEG 数据长度、混排顺序、联系表换页、装订输出、单像素宽长图缩放、极小图切片和透明拼接。

@@ -57,9 +57,11 @@ test("每张图标都是完整的 <svg>，里面有图形", () => {
   }
 });
 
-test("主包只带「开始」那 11 个，另外两个分区走懒加载", async () => {
+test("主包带 11 个常用图标和 8 个跨分区快捷图标，完整分区按需加载", async () => {
   const mod = await import("../src/studio/icons/index.js");
   assert.equal(Object.keys(mod.ICONS).length, 11);
+  assert.equal(Object.keys(mod.SHORTCUTS).length, 8);
+  for (const [name, svg] of Object.entries(mod.SHORTCUTS)) assert.equal(svg, EDIT[name] || LAYOUT[name]);
   assert.equal(mod.hasIcons("home"), true);
   assert.equal(mod.hasIcons("edit"), false);
   const edit = await mod.loadIcons("edit");

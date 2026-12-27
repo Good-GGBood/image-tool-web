@@ -19,6 +19,27 @@ test("缺失 MIME 时只接受常见图片后缀，保留浏览器标记的图�
   assert.ok(!isImageFile({ name: "no-extension" }));
 });
 
+test("等待编辑模块期间可以取消，初始化失败后下一批仍可导入", async () => {
+  const decoded = [];
+  const errors = [];
+  const queue = createImportQueue(async file => { decoded.push(file.name); return {}; });
+  let release;
+  const waiting = queue.add([{ name: "wait" }], { prepare: () => new Promise(r => { release = r; }) });
+  await tick();
+  queue.cancel();
+  release();
+  assert.equal(await waiting, null);
+  const failed = await queue.add([{ name: "a" }, { name: "b" }], {
+    prepare: async () => { throw new Error("offline"); },
+    failed: (file, error) => errors.push([file.name, error.message]),
+  });
+  assert.deepEqual(failed, []);
+  assert.equal(errors.length, 1);
+  assert.match(errors[0][1], /编辑模块载入失败/);
+  await queue.add([{ name: "ok" }], { prepare: async () => {} });
+  assert.deepEqual(decoded, ["ok"]);
+});
+
 test("连续选择按提交顺序串行解码，错误不会丢掉同批的有效图", async () => {
   const slow = gate();
   const seen = [];

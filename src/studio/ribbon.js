@@ -149,15 +149,12 @@ export function createRibbon(host, { tabs, onTab, onCommand, actions, icons, pin
       strip.append(section("常用工具", handy.map(id => meta.get(id))),
         section("批量操作", t.groups.find(g => g.name === "整批").commands),
         section("文件工具", ["png", "jpeg", "info", "open", "clear"].map(id => meta.get(id))));
-    } else {
-      for (const g of t.groups) strip.append(section(g.name, g.commands));
     }
     strips.set(t.key, strip);
     band.append(strip);
   }
   strips.set("mine", mine);
   band.append(mine);
-  renderMine();
   let previous = "home";
   library.addEventListener("click", () => onTab(current === "mine" ? previous : "mine"));
   tabRow.addEventListener("keydown", e => {
@@ -178,6 +175,15 @@ export function createRibbon(host, { tabs, onTab, onCommand, actions, icons, pin
   });
   function setTab(key) {
     if (current === key) return;
+    const target = strips.get(key);
+    if (!target) return;
+    // 切到分区时再创建每个工具和图钉的节点，回访保留焦点与滚动状态。
+    if (key === "mine") {
+      renderMine();
+    } else if (!target.childElementCount) {
+      const tab = tabs.find(t => t.key === key);
+      target.append(...tab.groups.map(g => section(g.name, g.commands)));
+    }
     positions.set(current, band.scrollTop);
     if (current !== "mine" && current) previous = current;
     current = key;
@@ -220,9 +226,9 @@ export function createRibbon(host, { tabs, onTab, onCommand, actions, icons, pin
     setPinned(list) {
       pins.clear();
       list.forEach(id => pins.add(id));
-      renderMine();
+      if (current === "mine") renderMine();
       band.querySelectorAll(".pin-btn").forEach(syncPin);
     },
-    setRecent(list) { recents = list; renderMine(); },
+    setRecent(list) { recents = list; if (current === "mine") renderMine(); },
   };
 }

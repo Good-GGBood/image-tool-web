@@ -295,7 +295,7 @@ test("POSITION_BOUND 里的键在 workspace.js 上真的存在", async () => {
 test("effectDefaults 覆盖了 workspace 里全部效果状态键", async () => {
   // 少一个键，那个效果改了也不会被认出来 -> 用户点了导出却什么都没套上
   const fs = await import("node:fs");
-  const src = fs.readFileSync(new URL("../src/studio/workspace.js", import.meta.url), "utf8");
+  const src = fs.readFileSync(new URL("../src/studio/editor.js", import.meta.url), "utf8");
   const stateKeys = [...src.matchAll(/^\s*(\w+): \{ \.\.\.(\w+)_DEFAULT \},$/gm)].map((m) => m[1]);
   assert.ok(stateKeys.length > 100, `只找到 ${stateKeys.length} 个状态键，正则可能失效了`);
   const fnBody = src.slice(src.indexOf("export function effectDefaults()"));

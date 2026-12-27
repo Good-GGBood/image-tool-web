@@ -1,15 +1,10 @@
-// 功能区图标：按分区拆开，主包只装「开始」那 11 个。
-//
-// 为什么拆：228 个内联 SVG 一共 76 KB，全塞进主包 —— 而首屏只画「开始」那 11 个按钮，
-// 另外 217 个要等用户点「修图 / 版式」才看得见。拆完主包少 71 KB（gzip 少 10 KB），
-// 两个懒模块在首屏画完之后空闲时预取，用户真去切分区时早就在了。
-//
-// 图标值本身没动，只是搬了家：icons/home.js · icons/edit.js · icons/layout.js。
-
+// 首页只载入常用工具，其余图标在首次打开分区或查看收藏时补齐。
+import { editShortcuts, layoutShortcuts } from "./shortcuts.js";
 import HOME from "./home.js";
 
 /** 开始分区的图标（主包自带） */
 export const ICONS = HOME;
+export const SHORTCUTS = { ...editShortcuts, ...layoutShortcuts };
 
 const LOADERS = {
   home: () => Promise.resolve(HOME),

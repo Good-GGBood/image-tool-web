@@ -5,7 +5,6 @@ import { el, debounce } from "../../ui/dom.js";
 import { formatBytes, formatPct, stripExt, baseName } from "../../core/format.js";
 import { effectOptsOf } from "../workspace.js";
 import { outputSize } from "../../core/transform.js";
-import { exportImage } from "../../core/pipeline.js";
 import { supportsFormat } from "../../core/encode.js";
 import { createExifPanel } from "../../ui/exif-panel.js";
 import {
@@ -146,7 +145,7 @@ export function compressPanel(ws) {
           statRow("输出体积", slow ? "AVIF 编码较慢…" : "估算中"),
         );
         try {
-          const res = await exportImage(doc.source, ws.state, {
+          const res = await ws.editor.exportImage(doc.source, ws.state, {
             ...effectOptsOf(ws, { format: opts.format, quality: opts.quality, targetBytes: opts.target }),
             signal,
           });
@@ -247,7 +246,7 @@ export function convertPanel(ws) {
           statRow("输出体积", slow ? "AVIF 编码较慢…" : "估算中"),
         );
         try {
-          const res = await exportImage(doc.source, ws.state, { ...effectOptsOf(ws, opts), signal });
+          const res = await ws.editor.exportImage(doc.source, ws.state, { ...effectOptsOf(ws, opts), signal });
           if (signal.aborted) return;
           stats.replaceChildren(
             statRow("输出尺寸", `${res.width} × ${res.height}`),

@@ -8,11 +8,21 @@ export function createImportQueue(decode = decodeImage) {
   let session = new AbortController();
   let tail = Promise.resolve();
 
-  function add(files, { progress, failed, remaining, maxBytes = Infinity } = {}) {
+  function add(files, { prepare, progress, failed, remaining, maxBytes = Infinity } = {}) {
     const list = Array.from(files);
     const { signal } = session;
     const job = tail.then(async () => {
       if (signal.aborted) return null;
+      if (prepare && list.length) {
+        try {
+          await prepare();
+        } catch (error) {
+          if (signal.aborted) return null;
+          failed?.(list[0], new Error("编辑模块载入失败，请联网刷新重试。" + error.message));
+          return [];
+        }
+        if (signal.aborted) return null;
+      }
       const images = [];
       const release = () => {
         for (const image of images) releaseSource(image.source);

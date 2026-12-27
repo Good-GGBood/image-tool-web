@@ -72,6 +72,19 @@ export default defineConfig({
       input: {
         studio: fileURLToPath(new URL("index.html", import.meta.url)),
       },
+      output: {
+        // 各效果也会被自己的面板引用。集中分包，避免首次选图请求一百多个微型脚本。
+        // 与空工作台共享的画布、格式和几何模块由 Rollup 独立处理。
+        onlyExplicitManualChunks: true,
+        manualChunks(id, { getModuleInfo }) {
+          if (!id.includes("/src/core/")) return;
+          const parents = getModuleInfo(id).importers;
+          if (parents.some(p => p.endsWith("/src/studio/workspace.js"))) return;
+          if (parents.some(p => p.endsWith("/src/studio/editor.js") || p.endsWith("/src/core/pipeline.js"))) {
+            return "effects";
+          }
+        },
+      },
     },
   },
   optimizeDeps: {

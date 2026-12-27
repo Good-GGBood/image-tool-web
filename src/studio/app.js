@@ -7,7 +7,7 @@ import { createWorkspace } from "./workspace.js";
 import { keyboardHelp } from "./shell.js";
 import { createRibbon, groupTabs } from "./ribbon.js";
 import { createSearch } from "./search.js";
-import { ICONS, loadIcons } from "./icons/index.js";
+import { ICONS, SHORTCUTS, loadIcons } from "./icons/index.js";
 import { initials } from "../core/pinyin.js";
 import { MAX_PINS, STORAGE_KEY as PIN_KEY, movePin, parsePins, serializePins, togglePin } from "../core/pins.js";
 import { STORAGE_KEY as RECENT_KEY, parseRecent, pushRecent, serializeRecent } from "../core/recent.js";
@@ -621,7 +621,7 @@ function boot() {
 
     let factory;
     try {
-      factory = await load();
+      [factory] = await Promise.all([load(), cmd === "start" ? null : ws.prepareEditor()]);
     } catch (err) {
       if (my === seq) ws.setPanel("载入失败", "", el("p.hint", { text: `这个工具没能载入：${err?.message || err}` }));
       return;
@@ -716,7 +716,7 @@ function boot() {
 
   const ribbon = createRibbon(ribbonHost, {
     tabs: TABS,
-    icons: ICONS,
+    icons: { ...ICONS, ...SHORTCUTS },
     pinned: pins,
     recent,
     onTogglePin: (cmd) => {
@@ -745,7 +745,7 @@ function boot() {
     actions: [search.button, localBadge(ws), keyboardHelp(ws.pick), themeButton()],
   });
 
-  // 图标仍单独分包，常用页也会用到其他分区的快捷方式。
+  // 首页跨分区的几个常用图标已带上。打开置顶与最近时只补齐实际用到的分区。
   const iconReady = new Set(["home"]);
   function ensureIcons(tab) {
     if (iconReady.has(tab)) return;
@@ -753,9 +753,12 @@ function boot() {
     loadIcons(tab).then((map) => ribbon.setIcons(map)).catch(() => iconReady.delete(tab));
   }
   const baseSetTab = ribbon.setTab;
-  ribbon.setTab = (key) => { if (key !== "mine") ensureIcons(key); baseSetTab(key); };
-  ensureIcons("edit");
-  ensureIcons("layout");
+  ribbon.setTab = key => {
+    if (key === "mine") {
+      for (const cmd of [...pins, ...recent]) ensureIcons(CMD_TAB[cmd]);
+    } else ensureIcons(key);
+    baseSetTab(key);
+  };
   ws.on("tool", (key) => openPanel(key));
 
   openPanel("start");

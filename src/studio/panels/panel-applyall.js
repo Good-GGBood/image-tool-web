@@ -9,7 +9,7 @@ import { POSITION_BOUND, POSITION_LABELS, describeActive } from "../../core/appl
 import { field, formatSeg, group, hint, slider, statRow, targetSizeControl } from "../controls.js";
 import { batchExport } from "../batch-export.js";
 import { el } from "../../ui/dom.js";
-import { effectDefaults } from "../workspace.js";
+import { effectDefaults } from "../editor.js";
 
 export function applyAllPanel(ws) {
   return {

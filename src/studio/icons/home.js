@@ -1,7 +1,4 @@
-// 功能区图标：home（11 个）。
-// 从 icons.js 拆出来的 —— 主包只装「开始」那 10 个，其余两个分区第一次切过去时才拉。
-// 每个值都是一段完整的 <svg>，跟原来一字不差。
-
+// 常用分区本身的工具图标。跨分区入口见 shortcuts.js。
 const ICONS = {
   applyall: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="2.6" y="4.4" width="7.4" height="7.4" rx="1.3"/><rect x="2.6" y="13.8" width="7.4" height="5.8" rx="1.3" opacity=".55"/><path d="M13 5.4h7.6a1.4 1.4 0 0 1 1.4 1.4v2.2" opacity=".75"/><path d="M13 10.6h6.2" opacity=".45"/><path d="M14.2 20.4c1.1-1.4 2.3-2.6 3.6-3.6l3.4 3.4" opacity=".9"/><path d="M17.8 12.6l3.4 3.4-2.2 2.2-3.4-3.4z"/></svg>`,
   batch: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="12" height="12" rx="2"/><path d="M9 21h10a2 2 0 0 0 2-2V9"/></svg>`,
