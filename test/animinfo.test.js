@@ -122,11 +122,11 @@ test("GIF：没有循环扩展时 loop 记 1，标签写「播一遍就停」", 
   assert.match(r.loopLabel, /播一遍就停/);
 });
 
-test("GIF：循环次数按文件里写的读回来（Netscape 扩展）", async () => {
+test("GIF：Netscape 扩展里的 3 次重复对应总共播放 4 遍", async () => {
   const bytes = buildGif({ width: 16, height: 16, loop: 3, frames: gifFrames(2, 16, 16) });
   const r = await inspectAnimation(bytes);
-  assert.equal(r.loop, 3);
-  assert.match(r.loopLabel, /3/);
+  assert.equal(r.loop, 4);
+  assert.match(r.loopLabel, /4/);
 });
 
 test("GIF：delay 的单位是 1/100 秒，换算成毫秒", async () => {

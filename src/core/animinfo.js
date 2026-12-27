@@ -133,8 +133,9 @@ async function inspectGif(u8) {
     r.loop = null;
     r.loopLabel = "无限循环";
   } else {
-    r.loop = loop;
-    r.loopLabel = `播 ${loop} 遍`;
+    // GIF 循环扩展按首次播放后的重复次数计数，对外统一给出总播放次数。
+    r.loop = loop + 1;
+    r.loopLabel = `播 ${r.loop} 遍`;
   }
 
   let small = 0;

@@ -3,6 +3,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { encodeAnimatedGif, DEFAULT } from "../src/core/anim.js";
+import { readGifFrames } from "../src/core/gifdecode.js";
+import { encodeGif } from "../src/core/gif.js";
+import { inspectAnimation } from "../src/core/animinfo.js";
 
 const bytes = async (blob) => new Uint8Array(await blob.arrayBuffer());
 const text = (u8, from, to) => String.fromCharCode(...u8.slice(from, to));
@@ -93,4 +96,48 @@ test("颜色数被夹在 2..256，默认值合理", async () => {
   assert.equal(DEFAULT.loop, true);
   const tiny = await encodeAnimatedGif([frame(8, 8, (x, y) => [x * 30, y * 30, 128])], { maxColors: 1 });
   assert.ok(tiny.size > 0, "1 色应被夹到 2 色后仍能编码");
+});
+
+test("两色和多色 GIF 保留单个透明像素、纯黑和半透明阈值，静态和多帧一致", async () => {
+  const sample = frame(12, 8, (x, y) => [x * 20, y * 31, x * y, x === 1 && y === 0 ? 127 : 128]);
+  const clear = frame(12, 8, () => [0, 0, 0, 0]);
+  const before = sample.data.slice();
+  const canvas = { width: 12, height: 8, getContext: () => ({ getImageData: () => sample }) };
+  const alpha = f => f.data.filter((_, i) => i % 4 === 3);
+  const expected = alpha(sample).map(a => a < 128 ? 0 : 255);
+  for (const maxColors of [2, 3, 4, 16, 256]) {
+    const still = await readGifFrames(await bytes(await encodeGif(canvas, { maxColors })));
+    assert.deepEqual(alpha(still.frames[0]), expected);
+    const anim = await readGifFrames(await bytes(await encodeAnimatedGif([sample, clear, sample], { maxColors })));
+    assert.deepEqual(alpha(anim.frames[0]), expected);
+    assert.deepEqual(alpha(anim.frames[1]), alpha(clear));
+    assert.deepEqual(alpha(anim.frames[2]), expected);
+  }
+  assert.deepEqual(sample.data, before);
+});
+
+test("采样时只有一个实色像素也不会被忽略，支持子数组", async () => {
+  const data = new Uint8ClampedArray(501 * 401 * 4 + 8).subarray(4, -4);
+  data.set([211, 17, 4, 255], data.length - 4);
+  const encoded = await encodeAnimatedGif([{ width: 501, height: 401, data }]);
+  const { frames } = await readGifFrames(await bytes(encoded));
+  assert.deepEqual(frames[0].data, data);
+});
+
+test("播放次数换算为 GIF 重复次数，时长按 10 毫秒取整且不溢出", async () => {
+  const f = frame(2, 2, () => [1, 2, 3]);
+  for (const [plays, repeat, delay, actual] of [[0, 0, 1, 20], [1, null, 135, 140], [3, 2, 80, 80], [65536, 65535, 999999, 655350]]) {
+    const buffer = await bytes(await encodeAnimatedGif([f, f], { plays, delay }));
+    assert.equal((await readGifFrames(buffer)).loop, repeat);
+    const info = await inspectAnimation(buffer);
+    assert.equal(info.loop, plays || null);
+    assert.deepEqual(info.delays, [actual, actual]);
+  }
+});
+
+test("画幅和数据不一致时拒绝输出", async () => {
+  const f = frame(2, 2, () => [1, 2, 3]);
+  await assert.rejects(encodeAnimatedGif([f, { ...f, height: 1 }]), /尺寸/);
+  await assert.rejects(encodeAnimatedGif([{ ...f, width: 65536 }]), /范围/);
+  await assert.rejects(encodeAnimatedGif([{ ...f, data: f.data.slice(4) }]), /长度/);
 });
