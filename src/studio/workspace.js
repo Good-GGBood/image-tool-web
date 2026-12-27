@@ -165,6 +165,7 @@ import { createCropOverlay } from "../ui/crop-overlay.js";
 import { createRedactOverlay } from "../ui/redact-overlay.js";
 import { createSplitOverlay } from "../ui/split-overlay.js";
 import { createHistoryList } from "../ui/history-list.js";
+import { bindDocStrip, openDocOrder } from "../ui/doc-order.js";
 import { createRestoreBar, agoText } from "../ui/restore-bar.js";
 import { idbStore } from "../ui/idb.js";
 import { createAutosave } from "../core/autosave.js";
@@ -192,9 +193,12 @@ export function createWorkspace(host) {
   const docCount = el("span.count", { text: "0" });
   const docList = el("div.doc-list");
   const add = iconButton("plus", "添加图片", () => ws.pick());
+  const sort = iconButton("order", "排列图片", () => openDocOrder(ws));
+  sort.classList.add("sort-list");
+  sort.setAttribute("aria-haspopup", "dialog");
   const clear = el("button.clear-list", { type: "button", text: "清空", onclick: () => emit("tool", "clear") });
   const left = el("aside.panel.left", { "aria-label": "图片列表" },
-    el("div.left-head", {}, el("span", { text: "图片" }), docCount, clear), docList, add,
+    el("div.left-head", {}, el("span", { text: "图片" }), docCount, clear), docList, sort, add,
   );
 
   const side = el("aside.side");
@@ -1628,6 +1632,7 @@ duotonecurve: ws.duotonecurve && !isDuotoneCurveIdentity(ws.duotonecurve) ? ws.d
   // ---------- 图片列表 ----------
   function renderList() {
     syncMaskNote();
+    sort.hidden = ws.docs.length < 2;
     docCount.textContent = String(ws.docs.length);
     const lastScroll = docList.scrollLeft;
     docList.replaceChildren();
@@ -1650,7 +1655,10 @@ duotonecurve: ws.duotonecurve && !isDuotoneCurveIdentity(ws.duotonecurve) ? ws.d
         doc.thumb = thumb;
       }
       const row = el("div.doc-row" + (i === ws.active ? ".is-active" : "") + (doc.edited ? ".is-edited" : ""), { title: doc.file.name },
-        el("button.doc-open", { type: "button", "aria-pressed": String(i === ws.active) }, doc.thumb,
+        el("button.doc-open", {
+          type: "button", "aria-pressed": String(i === ws.active), draggable: String(ws.docs.length > 1),
+          "aria-keyshortcuts": "ArrowLeft ArrowRight Alt+ArrowLeft Alt+ArrowRight Home End",
+        }, doc.thumb,
           el("span.doc-name", { text: doc.file.name }),
           el("span.doc-meta", { text: `${doc.width} × ${doc.height} · ${formatBytes(doc.file.size)}` }),
         ), del,
@@ -1666,9 +1674,11 @@ duotonecurve: ws.duotonecurve && !isDuotoneCurveIdentity(ws.duotonecurve) ? ws.d
     docList.children[ws.active]?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }
   ws.renderList = renderList;
+  bindDocStrip(ws);
 
   // ---------- 载入 ----------
   const imports = createImportQueue();
+  let importIndex = 0;
   const importText = el("span", { role: "status" });
   const importBar = el("div.import-progress", { hidden: true }, importText,
     el("button.btn.btn-ghost", { type: "button", text: "取消导入", onclick: cancelImports }));
@@ -1705,6 +1715,7 @@ duotonecurve: ws.duotonecurve && !isDuotoneCurveIdentity(ws.duotonecurve) ? ws.d
 
     const first = ws.docs.length;
     parkDoc(); // 新图会把当前这张挤下去，先把它的参数存好（以前这一步直接丢掉了）
+    for (const doc of added) doc.importIndex = importIndex++;
     ws.docs.push(...added);
     ws.active = first;
     stage.querySelector(".restore-bar")?.remove();

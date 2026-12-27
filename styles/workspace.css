@@ -351,6 +351,38 @@ button.batch-row { width: 100%; align-items: stretch; flex-direction: column; te
 .doc-del:hover { background: var(--panel); color: var(--danger); }
 .doc-open:focus-visible, .doc-del:focus-visible { outline-offset: -2px; }
 #app .left .icon-btn { border: 1px dashed var(--line); flex: none; height: 44px; width: 44px; }
+#app .left .sort-list { border-style: solid; }
+.doc-row.drop-target { border-color: var(--accent); background: var(--tint); box-shadow: inset 0 0 0 1px var(--accent); }
+.order-dialog[open] {
+  display: flex; flex-direction: column; gap: 14px; padding: 18px 20px;
+  width: min(480px, 94vw); max-height: min(660px, 92dvh); overflow: hidden;
+}
+.order-dialog .key-head { justify-content: start; gap: 10px; margin-bottom: 0; }
+.order-count { margin-right: auto; color: var(--accent); background: var(--tint); padding: 3px 8px; border-radius: 8px; font-size: 12px; }
+.order-dialog p { margin: -8px 0 0; color: var(--muted); font-size: 13px; line-height: 1.5; }
+.order-tools, .order-actions { display: flex; align-items: center; gap: 10px; }
+.order-tools select { flex: 1; min-width: 0; font-size: 13px; }
+.order-tools .btn, .order-actions .btn { width: auto; height: 38px; font-size: 13px; }
+.order-actions { justify-content: end; }
+.order-list { list-style: none; margin: 0; padding: 0; overflow-y: auto; overscroll-behavior: contain; }
+.order-row { display: flex; gap: 8px; align-items: center; padding: 9px 0; border-bottom: 1px solid var(--line-soft); }
+.order-row:first-child { border-top: 1px solid var(--line-soft); }
+.order-pos { width: 24px; text-align: center; font-variant-numeric: tabular-nums; font-size: 13px; color: var(--muted); }
+.order-row canvas { width: 42px; height: 42px; border-radius: 6px; background: var(--panel-2); }
+.order-file { display: grid; min-width: 0; flex: 1; gap: 4px; margin-left: 2px; }
+.order-file :is(b,span) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.order-file b { font-size: 14px; font-weight: 550; }
+.order-file span { color: var(--muted); font-size: 12px; }
+.order-row .icon-btn { width: 36px; height: 36px; flex: none; }
+.order-row .icon-btn:disabled { opacity: .32; }
+.order-row .icon-btn:focus-visible { outline-offset: -2px; }
+@media (max-width: 480px), (max-height: 490px) {
+  .order-dialog[open] { padding: 12px; gap: 10px; }
+  .order-row { gap: 5px; }
+  .order-row canvas { width: 34px; height: 34px; }
+  .order-pos { width: 19px; }
+}
+@media (max-height: 420px) { .order-dialog p { display: none; } }
 .stage-status .statusbar { max-width: 94%; width: max-content; overflow-wrap: anywhere; }
 .import-progress:not([hidden]) {
   position: absolute; z-index: 12; top: 12px; left: 50%; transform: translateX(-50%);

@@ -3,6 +3,9 @@ import { el } from "../ui/dom.js";
 import { toast } from "../ui/toast.js";
 
 const paths = {
+  order: '<path d="M4 6h10M4 12h7m-7 6h4M18 5v14m-4-4 4 4 4-4"/>',
+  moveUp: '<path d="m6 15 6-6 6 6"/>',
+  moveDown: '<path d="m6 9 6 6 6-6"/>',
   home: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
   panel: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/>',
   recent: '<path d="M3 11a9 9 0 1 1 2.4 7M3 5v6h6m3-4v5l3 2"/>',
@@ -29,7 +32,8 @@ export function keyboardHelp(pick) {
     el("div.key-head", {}, el("h2#key-title", { text: "键盘快捷键" }),
       iconButton("close", "关闭", () => dlg.close())),
     ...[["打开图片", modKey, "O"], ["粘贴图片", modKey, "V"], ["搜索工具", modKey, "K"],
-      ["撤销", modKey, "Z"], ["重做", modKey, "Shift", "Z"], ["关闭弹窗", "Esc"]]
+      ["撤销", modKey, "Z"], ["重做", modKey, "Shift", "Z"],
+      ["缩略图栏切换图片", "←", "→"], ["缩略图栏移动图片", "Alt", "←", "→"], ["关闭弹窗", "Esc"]]
       .map(([text, ...keys]) => el("div.key-row", {}, el("span", { text }),
         ...keys.map(key => el("kbd", { text: key })))),
   );

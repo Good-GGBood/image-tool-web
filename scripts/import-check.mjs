@@ -78,6 +78,37 @@ try {
   await release();
   await page.waitForFunction(() => window.released.includes("slow-clear.png"));
   assert.equal(await docs.count(), 0);
+
+  await input.setInputFiles(["图10.png", "图2.png", "图1.png"].map(file));
+  await docs.nth(2).waitFor();
+  await docs.first().focus();
+  await page.keyboard.press("ArrowRight");
+  assert.equal(await docs.nth(1).getAttribute("aria-pressed"), "true");
+  await page.keyboard.press("Alt+Home");
+  assert.deepEqual(await names(), ["图2.png", "图10.png", "图1.png"]);
+  assert.equal(await docs.first().getAttribute("aria-pressed"), "true");
+  await docs.first().dragTo(docs.nth(1));
+  assert.deepEqual(await names(), ["图10.png", "图2.png", "图1.png"]);
+  assert.equal(await docs.nth(1).getAttribute("aria-pressed"), "true");
+  const order = page.locator(".order-dialog");
+  await page.setViewportSize({ width: 320, height: 720 });
+  await page.locator(".sort-list").click();
+  await order.getByLabel("排序方式").selectOption("name");
+  assert.deepEqual(await order.locator(".order-file b").allTextContents(), ["图1.png", "图2.png", "图10.png"]);
+  assert.equal(await order.evaluate(el => el.scrollWidth <= el.clientWidth), true);
+  await page.keyboard.press("Escape");
+  assert.deepEqual(await names(), ["图10.png", "图2.png", "图1.png"]);
+  await page.locator(".sort-list").click();
+  await order.getByText("反转顺序").click();
+  await order.getByRole("button", { name: "上移 图2.png" }).click();
+  await order.getByText("应用顺序").click();
+  assert.deepEqual(await names(), ["图2.png", "图1.png", "图10.png"]);
+  assert.equal(await docs.first().getAttribute("aria-pressed"), "true");
+  await page.locator(".sort-list").click();
+  await order.getByLabel("排序方式").selectOption("original");
+  await order.getByText("应用顺序").click();
+  assert.deepEqual(await names(), ["图10.png", "图2.png", "图1.png"]);
+  console.log("缩略图切换、键盘移动、拖动、窄屏排序、取消和恢复导入顺序通过");
   assert.deepEqual(errors, []);
   console.log("导入排序、取消、清空、通用 MIME 和跨面板位图释放通过");
 } finally {
