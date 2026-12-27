@@ -1,5 +1,5 @@
 {
-  "name": "image-tool",
+  "name": "image-tool-web",
   "private": true,
   "version": "0.1.0",
   "type": "module",
@@ -32,10 +32,10 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Good-GGBood/image-tool.git"
+    "url": "git+https://github.com/Good-GGBood/image-tool-web.git"
   },
   "bugs": {
-    "url": "https://github.com/Good-GGBood/image-tool/issues"
+    "url": "https://github.com/Good-GGBood/image-tool-web/issues"
   },
   "engines": {
     "node": "^20.19.0 || >=22.12.0"

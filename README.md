@@ -1,10 +1,10 @@
-# 图片工作台 · image-tool
+# 图片工作台 · image-tool-web
 
 在浏览器里压缩、裁剪、打码、调色和批量处理图片。**图片在设备上处理，不需要账号或后端服务。** 工作台包含 226 个工具，使用原生 JavaScript 和 Vite 构建。
 
 A browser-based image editor with 226 local tools. No upload, no account, no backend.
 
-[使用手册](docs/MANUAL.md) · [贡献指南](CONTRIBUTING.md) · [反馈问题](https://github.com/Good-GGBood/image-tool/issues/new/choose) · [参与开发](https://github.com/Good-GGBood/image-tool/pulls)
+[使用手册](docs/MANUAL.md) · [贡献指南](CONTRIBUTING.md) · [反馈问题](https://github.com/Good-GGBood/image-tool-web/issues/new/choose) · [参与开发](https://github.com/Good-GGBood/image-tool-web/pulls)
 
 ![深色模式下的图片工作台，左侧工具分类、中间画布、右侧调色参数、底部多图列表](docs/adjust.png)
 
@@ -13,8 +13,8 @@ A browser-based image editor with 226 local tools. No upload, no account, no bac
 推荐 Node.js 24 和 npm。在终端执行：
 
 ```sh
-git clone https://github.com/Good-GGBood/image-tool.git
-cd image-tool
+git clone https://github.com/Good-GGBood/image-tool-web.git
+cd image-tool-web
 npm ci
 npm run dev
 ```
@@ -46,7 +46,7 @@ npm run preview
 
 ## 一起开发
 
-欢迎用 [Issue](https://github.com/Good-GGBood/image-tool/issues) 报告问题或提建议，或 Fork 后提交 Pull Request。适合入门的工作包括补充边界测试、改善键盘操作、优化窄屏排版和完善文档。添加图片算法、修改预览或导出时，请参阅[贡献指南](CONTRIBUTING.md)。
+欢迎用 [Issue](https://github.com/Good-GGBood/image-tool-web/issues) 报告问题或提建议，或 Fork 后提交 Pull Request。适合入门的工作包括补充边界测试、改善键盘操作、优化窄屏排版和完善文档。添加图片算法、修改预览或导出时，请参阅[贡献指南](CONTRIBUTING.md)。
 
 ## 许可
 
