@@ -126,7 +126,7 @@ export function presetPanel(ws) {
         if (!saved.length) return;
         const blob = new Blob([serialize(saved)], { type: "application/json" });
         const url = URL.createObjectURL(blob);
-        const a = el("a", { href: url, download: "image-tool-presets.json", hidden: true });
+        const a = el("a", { href: url, download: "image-tool-web-presets.json", hidden: true });
         document.body.append(a);
         a.click();
         a.remove();
