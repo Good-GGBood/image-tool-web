@@ -46,7 +46,7 @@ export function createRibbon(host, { tabs, onTab, onCommand, actions, icons, pin
   collapse.setAttribute("aria-controls", "tool-nav");
   const shade = el("div.nav-shade", { onclick: () => setVisible(false) });
   const brand = el("button.brand", { type: "button", title: "返回工作台", onclick: () => choose("start") },
-    el("img", { src: "/favicon.svg", alt: "" }), "图片工作台");
+    el("img", { src: import.meta.env.BASE_URL + "favicon.svg", alt: "" }), "图片工作台");
   const [search, ...others] = actions;
   host.replaceChildren(el("div.brand-box", {}, brand, collapse), search, el("div.top-actions", {}, others));
   app.append(shade, nav);

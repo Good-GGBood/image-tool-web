@@ -98,7 +98,7 @@ export function themeButton() {
 export function registerServiceWorker() {
   if (!import.meta.env.PROD) return;
   if (!("serviceWorker" in navigator)) return;
-  navigator.serviceWorker.register("/sw.js").catch(() => {
+  navigator.serviceWorker.register(import.meta.env.BASE_URL + "sw.js").catch(() => {
     /* 注册失败不影响任何功能 */
   });
 }

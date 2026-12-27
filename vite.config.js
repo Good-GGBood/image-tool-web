@@ -1,4 +1,6 @@
 import { defineConfig } from "vite";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 // 单页工作台：一个入口装下所有工具，工具在功能区里切。
@@ -25,10 +27,36 @@ const injectCsp = () => ({
     html.replace("<head>", `<head>\n<meta http-equiv="Content-Security-Policy" content="${CSP}">`),
 });
 
+// 直接取最终产物清单，覆盖所有层级的懒加载模块、Worker 和 WASM。
+const offlineBundle = () => ({
+  name: "offline-bundle",
+  apply: "build",
+  enforce: "post",
+  generateBundle: {
+    order: "post",
+    handler(_, bundle) {
+      const worker = readFileSync(new URL("src/service-worker.js", import.meta.url), "utf8");
+      const version = createHash("sha256").update(worker);
+      const files = ["manifest.webmanifest", "favicon.svg", "prints.svg",
+        ...["lake", "orange", "night", "puppy"].map(name => "samples/" + name + ".jpg")];
+      for (const file of files) version.update(file).update(readFileSync(new URL("public/" + file, import.meta.url)));
+      if (!bundle["index.html"]) this.error("缺少离线入口 index.html");
+      for (const name of Object.keys(bundle).sort()) {
+        if (name !== "index.html" && (!name.startsWith("assets/") || name.endsWith(".map"))) continue;
+        const item = bundle[name];
+        version.update(name).update(item.type === "chunk" ? item.code : item.source);
+        files.push(name);
+      }
+      const build = { version: version.digest("hex").slice(0, 16), files };
+      this.emitFile({ type: "asset", fileName: "sw.js", source: "const BUILD = " + JSON.stringify(build) + ";\n" + worker });
+    },
+  },
+});
+
 export default defineConfig({
-  // 部署到子目录时改成 "/子路径/"
+  // 子目录部署可直接执行 npm run build -- --base=/image-tool-web/
   base: "/",
-  plugins: [injectCsp()],
+  plugins: [injectCsp(), offlineBundle()],
   server: {
     host: "127.0.0.1",
     port: 5173,

@@ -37,6 +37,7 @@ npm run preview -- --port 5261 --strictPort
 npm run check:studio -- 5261
 npm run check:storage -- 5261
 npm run check:export -- 5261
+npm run check:offline -- 5261
 npm run sweep -- 5261
 npm run memcheck -- 5261 --rounds 4
 ```
@@ -46,6 +47,7 @@ npm run memcheck -- 5261 --rounds 4
 - `check:studio`：真实下载、解码并检查 PNG 像素，覆盖打码、旋转、切图、历史和移动抽屉。
 - `check:storage` 在隔离的浏览器环境验证 IndexedDB 存档、刷新恢复、暂停、删除和损坏数据恢复。
 - `check:export` 使用合成图，读取实际下载的 JPG、PNG 和 GIF，检查格式和目标体积提示。
+- `check:offline` 校验本次生产构建的缓存完整性和路径隔离，清除测试上下文的 HTTP 缓存后断网加载示例并用 mozjpeg 导出。子目录部署时在端口后追加路径，如 `npm run check:offline -- 5261 /image-tool-web/`。
 - `sweep`：桌面空状态和窄屏双图逐项打开工具，检查面板、图标、报错与横向溢出。
 - `memcheck`：在生产构建上重复打开工具，查看 JS 堆、DOM 和监听器增量。不宜用开发模式的数字作比较。
 
@@ -55,7 +57,7 @@ npm run memcheck -- 5261 --rounds 4
 - 先为计算逻辑写测试，覆盖默认参数、极小图片、透明像素和极值；默认效果不应改变图片。
 - 同步编辑状态初始化、预览、快照及恢复、实际导出。验证多图独立性，以及撤销和重做。预览截图不能替代导出文件验证。
 - 用已有控件构建面板，切换时解除监听和清理资源。新工具需注册加载器、标签和图标，并更新工具计数断言、文档与搜索。
-- 检查键盘焦点、窄屏、明暗主题、空图状态。更改离线缓存资源时检查 `public/sw.js` 及版本标识。
+- 检查键盘焦点、窄屏、明暗主题、空图状态。新增公共资源时更新 `vite.config.js` 中的离线清单，缓存版本由构建自动生成，策略见 `src/service-worker.js`。
 - 引用第三方代码或素材时保留许可及作者信息，更新 [第三方声明](THIRD_PARTY_NOTICES.md)。提交前确认你有权按项目许可贡献这些内容。
 
 更多背景见[手册中的面板示例](docs/MANUAL.md#面板怎么加)。

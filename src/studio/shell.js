@@ -51,7 +51,7 @@ export function emptyStage(load) {
   const samples = el("div.samples", {},
     el("div.sample-label", { text: "或试试示例图片" }),
     el("div.sample-strip", {}, ...files.map(([id, label]) => {
-      const src = "/samples/" + id + ".jpg";
+      const src = import.meta.env.BASE_URL + "samples/" + id + ".jpg";
       const btn = el("button.sample", {
         type: "button", title: "打开示例：" + label, "aria-label": "打开示例：" + label,
       }, el("img", { src, alt: "", draggable: "false" }));
@@ -71,7 +71,7 @@ export function emptyStage(load) {
     })),
   );
   const zone = el("button.dropzone", { type: "button", "aria-label": "选择图片" },
-    el("img.prints", { src: "/prints.svg", alt: "", draggable: "false" }),
+    el("img.prints", { src: import.meta.env.BASE_URL + "prints.svg", alt: "", draggable: "false" }),
     el("span.dropzone-title", { text: "拖放图片到这里" }),
     el("span.dropzone-sub", { text: "支持 JPG、PNG、WebP、AVIF、GIF、BMP，可多选" }),
     el("span.pick-action", { html: icon("up") + "选择图片" }),

@@ -42,7 +42,7 @@ npm run build
 npm run preview
 ```
 
-构建产物位于 `dist/`，应通过 HTTP 服务提供。默认按站点根路径部署，子路径部署还要调整静态资源、PWA 清单和 Service Worker 路径。
+构建产物位于 `dist/`，应通过 HTTP 服务提供。默认部署在站点根路径。要放到子目录，例如 GitHub Pages 的项目目录，执行 `npm run build -- --base=/image-tool-web/`，再将 `dist/` 里的内容部署到对应路径。首次联网访问并完成离线缓存后，可以断网重新打开工具。
 
 ## 一起开发
 

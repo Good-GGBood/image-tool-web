@@ -2,15 +2,15 @@
   "name": "图片工作台 · 压缩 / 转换 / 裁剪 / 打码 / 拼版 / 调色",
   "short_name": "图片工作台",
   "description": "一个页面装下全部图片工具：压缩到指定体积、格式互转、裁剪旋转、批量打包、敏感打码、加水印、转 PDF、切图、拼接、调色、查看与剥离 EXIF。图片不上传。",
-  "start_url": "/",
-  "scope": "/",
+  "start_url": "./",
+  "scope": "./",
   "display": "standalone",
   "background_color": "#181922",
   "theme_color": "#181922",
   "lang": "zh-CN",
   "icons": [
     {
-      "src": "/favicon.svg",
+      "src": "./favicon.svg",
       "sizes": "any",
       "type": "image/svg+xml",
       "purpose": "any"
@@ -19,47 +19,47 @@
   "shortcuts": [
     {
       "name": "压缩图片",
-      "url": "/?tool=compress"
+      "url": "./?tool=compress"
     },
     {
       "name": "格式转换",
-      "url": "/?tool=convert"
+      "url": "./?tool=convert"
     },
     {
       "name": "裁剪旋转",
-      "url": "/?tool=crop"
+      "url": "./?tool=crop"
     },
     {
       "name": "敏感打码",
-      "url": "/?tool=redact"
+      "url": "./?tool=redact"
     },
     {
       "name": "加文字水印",
-      "url": "/?tool=watermark"
+      "url": "./?tool=watermark"
     },
     {
       "name": "图片调色",
-      "url": "/?tool=adjust"
+      "url": "./?tool=adjust"
     },
     {
       "name": "九宫格切图",
-      "url": "/?tool=split"
+      "url": "./?tool=split"
     },
     {
       "name": "图片拼接",
-      "url": "/?tool=stitch"
+      "url": "./?tool=stitch"
     },
     {
       "name": "图片转 PDF",
-      "url": "/?tool=topdf"
+      "url": "./?tool=topdf"
     },
     {
       "name": "批量处理",
-      "url": "/?tool=batch"
+      "url": "./?tool=batch"
     },
     {
       "name": "查看图片信息",
-      "url": "/?tool=info"
+      "url": "./?tool=info"
     }
   ]
 }

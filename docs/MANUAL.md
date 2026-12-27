@@ -732,7 +732,8 @@ src/ui/
 styles/app.css     设计变量与通用控件（深色默认 + 浅色）
 styles/studio.css  工作台骨架：功能区 / 左栏 / 画布 / 右栏 / 状态栏 / 断点
 test/              node:test，无额外依赖
-public/            原样拷贝到 dist：图标、robots.txt、示例图、manifest、sw.js
+public/            原样拷贝到 dist 的图标、robots.txt、示例图和 manifest
+src/service-worker.js  由 Vite 注入离线清单，生产构建时生成 dist/sw.js
 ```
 
 `src/core/` 不许 import 任何 DOM —— 这条约束换来的是：几何和格式逻辑能在 Node 里直接单测，
@@ -3772,18 +3773,11 @@ IndexedDB 能直接存 `File`（结构化克隆），读写异步，代价只是
 「剥掉元数据并下载」—— 它要判断的是"这张 JPEG 有没有 EXIF"，不是"有没有图"，
 所以那个按钮标了 `data-own-state`，工作台的统一守卫跳过它。
 
-**装成桌面应用，断网也能用。** `public/sw.js` 不在 dev 下注册，生产环境里 HTML 走
-network-first，带哈希的 `assets/*` 走 cache-first。这里踩过三个坑：
+**离线使用**需要 HTTPS 或本机回环地址，开发模式不注册 Service Worker。首次联网打开后等待缓存安装完成。每次构建时，Vite 将入口、分包、样式、WASM 和公共资源清单写入 `dist/sw.js`，按文件内容生成版本。新版本分批预缓存所有文件，任一批失败就保留原有可用版本。使用旧版的标签页全部关闭后，新版才会接管。
 
-- **只逛过首页就断网会白屏。** 首页那次 HTML 请求发生在 SW 接管之前，拦不到，缓存是空的。
-  install 阶段主动 `addAll` 抓入口页，再从 HTML 里正则抠出 script / stylesheet 一起预缓存。
-- **缓存明明有，断网还是 `net::ERR_FAILED`。** 服务器给资源带了 `Vary: Origin`，而 ES module
-  脚本请求会带 `Origin` 头，预缓存那份没有 —— 一 Vary 就对不上。所有 `caches.match` 都加了
-  `{ ignoreVary: true }`。
-- **懒加载的分包不在 HTML 里。** AVIF 编码器要等点了导出才 `import()`，扫 HTML 抓不到。
-  所以缓存下来的 JS 再扫两轮，把里面引用的 `./xxx.js` 和 `.wasm` 一起揣进去。
+页面导航优先联网，断网或服务器返回错误时回退到完整缓存中的入口。工具链接中的 `?tool=` 参数仍然生效。静态文件仅匹配当前部署路径和当前构建的缓存，忽略服务器的 `Vary: Origin` 差异。不同路径下的应用缓存彼此独立。同源的编辑存档和偏好设置仍由浏览器共享。
 
-**部署到子目录时**，需要同时调整 `vite.config.js` 的 `base`、HTML 和示例图的根路径、PWA 清单、Service Worker 的注册路径和预缓存地址。部署后请在实际路径下验证刷新、示例图加载和离线使用。
+**部署到子目录**时，使用 `npm run build -- --base=/image-tool-web/`。在本机通过 `npm run preview -- --base=/image-tool-web/ --port 5261` 启动预览，用 `npm run check:offline -- 5261 /image-tool-web/` 检查缓存、断网启动、示例图片及 JPEG 重编码。
 
 ## 响应式
 
@@ -4950,7 +4944,7 @@ CRC 是对「块类型 + 块内容」算的（PNG 规范里不含长度字段）
 - 时间线排序不处理 `SubSecTime` 以外的亚秒信息，也不做「同一张图有多个时间字段时让用户选」—— 固定按拍摄 → 数字化 → 修改 的顺序取第一个能用的。
 - 信息面板只解析 JPEG 的 EXIF：PNG 里也能塞 eXIf 块、WebP 有 EXIF chunk，
   但手机拍照产生的元数据 99% 在 JPEG 里，先把最常见的一条做透。
-- 离线缓存约 3.5MB，其中 3.4MB 是 AVIF 的 WASM 编码器。它换来了"断网也能压 AVIF"。
+- 离线缓存包含入口、全部工具分包、WASM 和示例图。构建产物合计约 7 MB，实际流量取决于服务器压缩设置。
 - 生成的文件名按当前图算（`A-compressed.webp`）；批量与拼接用列表里第一张命名。
 - 全景拼接只解「绕竖轴转 + 上下平移」这一种运动。手持转动时带了滚转、俯仰角度又变了、或者相机横着挪了位置（近处有视差），都会让相关系数掉下来 —— 面板报的那两个数（相关、峰独占）就是给这件事看的，接不上时它明说接不上，不硬拼。
 - 全景拼接要求每张图**尺寸一样**：不一样时按第一张的尺寸 cover 裁切铺满。转着拍的时候人往后退了半步、或者换了焦段，都会被裁掉一部分，接缝处看得出来。
