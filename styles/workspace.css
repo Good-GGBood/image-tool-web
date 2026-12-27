@@ -437,6 +437,7 @@ button.batch-row { width: 100%; align-items: stretch; flex-direction: column; te
 }
 @media (max-height: 420px) { .order-dialog p { display: none; } }
 .stage-status .statusbar { max-width: 94%; width: max-content; overflow-wrap: anywhere; }
+.stage-status .statusbar .cancel-export { width: auto; pointer-events: auto; white-space: nowrap; }
 .import-progress:not([hidden]) {
   position: absolute; z-index: 12; top: 12px; left: 50%; transform: translateX(-50%);
   display: flex; align-items: center; gap: 12px; width: max-content; max-width: 94%;

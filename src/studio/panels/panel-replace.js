@@ -154,12 +154,8 @@ export function replacePanel(ws) {
           return;
         }
         exportBtn.disabled = true;
-        ws.status.show("正在换色…");
         try {
           await ws.export({ format: opts.format, quality: opts.quality, suffix: "replace" });
-        } catch (err) {
-          ws.toast(`换色失败：${err.message}`, { type: "error" });
-          ws.status.error("换色失败");
         } finally {
           exportBtn.disabled = false;
         }

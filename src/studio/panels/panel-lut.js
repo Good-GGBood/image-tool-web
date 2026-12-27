@@ -168,12 +168,8 @@ export function lutPanel(ws) {
           return;
         }
         saveBtn.disabled = true;
-        ws.status.show("正在套表…");
         try {
           await ws.export({ format: fmt, quality, suffix: "lut" });
-        } catch (err) {
-          ws.toast(`导出失败：${err.message}`, { type: "error" });
-          ws.status.error("导出失败");
         } finally {
           saveBtn.disabled = false;
         }

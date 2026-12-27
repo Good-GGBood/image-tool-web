@@ -74,6 +74,55 @@ try {
   await target.fill("");
   assert.ok(await side.locator('input[type="range"]').first().isEnabled());
 
+  // 故意延迟原生编码的返回，控制切图、取消和连点的先后顺序。
+  await page.goto(studioUrl());
+  await input.setInputFiles(["first.png", "second.png"].map(file));
+  await page.locator(".doc-open").nth(1).waitFor();
+  const cancel = page.locator(".cancel-export");
+  await page.evaluate(() => {
+    const convert = OffscreenCanvas.prototype.convertToBlob;
+    window.pending = [];
+    window.sent = [];
+    document.addEventListener("click", e => {
+      if (e.target.matches("a[download]")) window.sent.push(e.target.download);
+    });
+    OffscreenCanvas.prototype.convertToBlob = function (opts) {
+      const result = convert.call(this, opts);
+      if (this.width !== 96 || this.height !== 60 || opts?.type !== "image/png") return result;
+      return new Promise(resolve => window.pending.push(() => resolve(result)));
+    };
+  });
+  async function holdExport() {
+    await downloadButton.evaluate(button => { button.click(); button.click(); });
+    await page.waitForFunction(() => window.pending.length > 0);
+    assert.equal(await page.evaluate(() => window.pending.length), 1);
+    assert.ok(await cancel.isVisible());
+  }
+  async function releaseExport() {
+    await page.evaluate(() => window.pending.shift()());
+    await cancel.waitFor({ state: "hidden" });
+    assert.ok(!await page.locator(".stage-status .statusbar").evaluate(bar => bar.classList.contains("is-on")));
+  }
+  await holdExport();
+  await cancel.click();
+  await releaseExport();
+  await holdExport();
+  await page.locator(".doc-open").nth(1).click();
+  await releaseExport();
+  assert.deepEqual(await page.evaluate(() => window.sent), []);
+  await holdExport();
+  const finished = page.waitForEvent("download");
+  await releaseExport();
+  const single = await finished;
+  assert.equal(single.suggestedFilename(), "second-edited.png");
+  await single.delete();
+  assert.deepEqual(await page.evaluate(() => window.sent), ["second-edited.png"]);
+  await holdExport();
+  await act("图片压缩");
+  await releaseExport();
+  assert.deepEqual(await page.evaluate(() => window.sent), ["second-edited.png"]);
+  console.log("单图连点、手动取消、切图和切工具自动取消、重试和状态条复位通过");
+
   await page.goto(studioUrl() + "?tool=batch");
   await input.setInputFiles(["a.png", "a-3.png", "a.png", "A.PNG"].map(file));
   await page.locator(".doc-open").nth(3).waitFor();

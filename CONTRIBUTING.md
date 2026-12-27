@@ -55,7 +55,7 @@ npm run memcheck -- 5261 --rounds 4
 - `check:codec` 核对实际 GIF、PNG、APNG、JPEG 下载像素及动画参数，并检查后台线程的释放、取消和兼容回退。
 - `check:layout` 用合成图验证 PDF 页面和图像尺寸、JPEG 数据长度、混排顺序、联系表换页、装订输出、单像素宽长图缩放、极小图切片和透明拼接。
 - `check:import` 用延时解码检查连续导入、取消、清空和关闭面板后的位图释放，也覆盖拖动、键盘重排和窄屏排序。
-- `check:export` 使用合成图，读取实际下载的 JPG、PNG 和 GIF，检查格式和目标体积提示。
+- `check:export` 使用合成图，读取实际下载的 JPG、PNG 和 GIF，检查格式和目标体积提示。还会延迟编码返回，检查单图连点、取消、切图、切换工具和进度提示复位。
 - `check:offline` 校验本次生产构建的缓存完整性和路径隔离，清除测试上下文的 HTTP 缓存后断网加载示例并用 mozjpeg 导出。子目录部署时在端口后追加路径，如 `npm run check:offline -- 5261 /image-tool-web/`。
 - `sweep`：桌面空状态和窄屏双图逐项打开工具，检查面板、图标、报错与横向溢出。
 - `memcheck`：在生产构建上重复打开工具，查看 JS 堆、DOM 和监听器增量。不宜用开发模式的数字作比较。

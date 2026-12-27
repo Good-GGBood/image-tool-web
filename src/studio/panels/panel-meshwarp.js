@@ -276,12 +276,8 @@ export function meshwarpPanel(ws) {
         saveBtn.disabled = true;
         const was = saveBtn.textContent;
         saveBtn.textContent = "正在导出…";
-        ws.status.show("正在按网格变形导出…");
         try {
           await ws.export({ format: fmt, quality, suffix: "meshwarp" });
-        } catch (err) {
-          ws.toast(`导出失败：${err.message}`, { type: "error" });
-          ws.status.error("导出失败");
         } finally {
           saveBtn.disabled = false;
           saveBtn.textContent = was;

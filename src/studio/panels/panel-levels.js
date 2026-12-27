@@ -223,12 +223,8 @@ export function levelsPanel(ws) {
           return;
         }
         exportBtn.disabled = true;
-        ws.status.show("正在导出…");
         try {
           await ws.export({ format: fmt, quality, suffix: "levels" });
-        } catch (err) {
-          ws.toast(`导出失败：${err.message}`, { type: "error" });
-          ws.status.error("导出失败");
         } finally {
           exportBtn.disabled = false;
         }

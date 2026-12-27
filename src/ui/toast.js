@@ -28,28 +28,59 @@ export function statusBar(host) {
   const node = el("div.statusbar", {}, spinner, text);
   host.append(node);
 
-  let depth = 0;
-  return {
-    show(msg) {
-      text.textContent = msg;
-      spinner.hidden = false;
-      node.classList.add("is-on");
-      depth++;
+  let timeout;
+  const messages = [];
+  let task = null;
+  const cancel = el("button.btn.btn-ghost.cancel-export", {
+    type: "button", text: "取消导出", hidden: true,
+    onclick() {
+      if (!task) return;
+      cancel.disabled = true;
+      cancel.textContent = "正在取消…";
+      task.cancel();
     },
-    done(msg) {
-      depth = Math.max(0, depth - 1);
-      if (msg) text.textContent = msg;
-      if (depth === 0) {
-        spinner.hidden = true;
-        node.classList.remove("is-on");
-      }
+  });
+  node.append(cancel);
+
+  function update() {
+    clearTimeout(timeout);
+    const busy = Boolean(task || messages.length);
+    node.classList.toggle("is-on", busy);
+    spinner.hidden = !busy;
+    cancel.hidden = !task;
+    text.textContent = task?.msg ?? messages.at(-1) ?? "";
+  }
+
+  return {
+    // 单图编码有自己的生命周期。其他工具的 done() 不能关掉它的取消入口。
+    beginExport(msg, onCancel) {
+      task = { msg, cancel: onCancel };
+      cancel.disabled = false;
+      cancel.textContent = "取消导出";
+      update();
+    },
+    endExport() {
+      task = null;
+      update();
+    },
+    show(msg) {
+      messages.push(msg);
+      update();
+    },
+    done() {
+      messages.pop();
+      update();
     },
     error(msg) {
-      depth = 0;
-      spinner.hidden = true;
+      messages.pop();
+      update();
+      if (task || messages.length) {
+        toast(msg, { type: "error" });
+        return;
+      }
       text.textContent = msg;
       node.classList.add("is-on");
-      setTimeout(() => node.classList.remove("is-on"), 2600);
+      timeout = setTimeout(() => node.classList.remove("is-on"), 2600);
     },
   };
 }

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { encodeToTarget } from "../src/core/encode.js";
+import { encodeOutput, encodeToTarget } from "../src/core/encode.js";
 import { parseBytes } from "../src/core/format.js";
 
 const size = quality => ({ quality, size: Math.round(quality * 1000) });
@@ -62,4 +62,17 @@ test("中止旧估算后不再发起下一轮编码", async () => {
     return size(q);
   }, 400, { signal: controller.signal }), { name: "AbortError" });
   assert.equal(calls, 1);
+});
+
+test("单轮 PNG 编码结束前取消，不能返回迟到的文件", async () => {
+  const controller = new AbortController();
+  const canvas = {
+    async convertToBlob() {
+      controller.abort();
+      return new Blob(["png"]);
+    },
+  };
+  await assert.rejects(encodeOutput(canvas, {
+    format: "png", signal: controller.signal,
+  }), { name: "AbortError" });
 });

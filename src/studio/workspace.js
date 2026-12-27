@@ -718,6 +718,7 @@ export function createWorkspace(host) {
 
   /** 切到新的当前图之后，把它自己那份装回来（没有就起一份干净的） */
   function adoptDoc() {
+    ws.cancelExport();
     const d = ws.doc;
     clearTimeout(commitTimer);
     commitTimer = 0;
@@ -1112,23 +1113,31 @@ export function createWorkspace(host) {
   };
 
   // ---------- 导出单张 ----------
+  let exporting = null;
+  ws.cancelExport = () => exporting?.abort();
   ws.export = async (opts = {}) => {
     const doc = ws.doc;
     if (!doc) { toast("先选一张图片", { type: "error" }); return null; }
     const state = opts.state || ws.state;
     const format = opts.format || "jpeg";
-    status.show("正在编码…");
+    if (exporting) return null;
+    exporting = new AbortController();
+    const { signal } = exporting;
+    status.beginExport("正在编码…", ws.cancelExport);
     try {
-      const res = await ws.editor.exportImage(doc.source, state, effectOptsOf(ws, opts));
+      const res = await ws.editor.exportImage(doc.source, state, { ...effectOptsOf(ws, opts), signal });
+      signal.throwIfAborted();
       const base = stripExt(baseName(doc.file?.name || "image")) || "image";
       const name = opts.filename || `${base}${opts.suffix ? `-${opts.suffix}` : ""}.${res.ext}`;
       download(res.blob, name);
-      status.done(`已导出 ${formatBytes(res.blob.size)}`);
       emit("export", { ...res, name, format });
       return { ...res, name };
     } catch (err) {
-      status.error(String(err.message || err));
+      if (!signal.aborted) toast("导出失败，" + (err.message || err), { type: "error" });
       return null;
+    } finally {
+      exporting = null;
+      status.endExport();
     }
   };
 

@@ -108,12 +108,8 @@ export function colorblindPanel(ws) {
           return;
         }
         saveBtn.disabled = true;
-        ws.status.show("正在模拟…");
         try {
           await ws.export({ format: opts.format, quality: opts.quality, suffix: "cvd" });
-        } catch (err) {
-          ws.toast(`导出失败：${err.message}`, { type: "error" });
-          ws.status.error("导出失败");
         } finally {
           saveBtn.disabled = false;
         }

@@ -166,6 +166,7 @@ export async function encodeOutput(canvas, { format, quality, targetBytes, signa
   signal?.throwIfAborted();
   if (!targetBytes || format === "png" || format === "gif") {
     const blob = await encodeCanvas(canvas, { format, quality });
+    signal?.throwIfAborted();
     return { blob, reached: !targetBytes || blob.size <= targetBytes };
   }
   // 同一幅 JPEG 只需铺一次白底，避免每次试质量都分配一张全尺寸画布。

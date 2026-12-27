@@ -101,12 +101,8 @@ export function radialPanel(ws) {
           return;
         }
         exportBtn.disabled = true;
-        ws.status.show("正在模糊…");
         try {
           await ws.export({ format: opts.format, quality: opts.quality, suffix: "radial" });
-        } catch (err) {
-          ws.toast(`导出失败：${err.message}`, { type: "error" });
-          ws.status.error("导出失败");
         } finally {
           exportBtn.disabled = false;
         }
