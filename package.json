@@ -14,7 +14,8 @@
     "check:studio": "node scripts/studio-check.mjs",
     "check:storage": "node scripts/storage-check.mjs",
     "check:export": "node scripts/export-check.mjs",
-    "check:offline": "node scripts/offline-check.mjs"
+    "check:offline": "node scripts/offline-check.mjs",
+    "check:codec": "node scripts/codec-check.mjs"
   },
   "devDependencies": {
     "vite": "^7.1.5",

@@ -3,6 +3,7 @@
 // 另外给一个 on-demand 的 oxipng 档：它对已经编好的 PNG 再搜一遍滤波/策略组合，像素不动。
 
 import { ctx2d } from "./encode.js";
+import { packPng } from "./png-chunks.js";
 
 /** 量化档位：0 表示无损。UPNG 的 ps 参数就是这个意思。 */
 export const LEVELS = [
@@ -11,15 +12,6 @@ export const LEVELS = [
   { key: "128", label: "128 色", colors: 128 },
   { key: "64", label: "64 色", colors: 64 },
 ];
-
-let upng = null;
-async function loadUpng() {
-  if (!upng) {
-    const mod = await import("upng-js");
-    upng = mod.default ?? mod;
-  }
-  return upng;
-}
 
 let oxipng = null;
 async function loadOxipng() {
@@ -35,12 +27,8 @@ async function loadOxipng() {
  * @returns {Promise<{blob: Blob, colors: number}>}
  */
 export async function encodePngOptimized(canvas, { colors = 0 } = {}) {
-  const lib = await loadUpng();
-  const ctx = ctx2d(canvas);
-  const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
-  // UPNG 要的是 RGBA 的 ArrayBuffer；getImageData 的 buffer 本身就是这一块
-  const bytes = lib.encode([img.data.buffer], canvas.width, canvas.height, colors);
-  return { blob: new Blob([bytes], { type: "image/png" }), colors };
+  const img = ctx2d(canvas).getImageData(0, 0, canvas.width, canvas.height);
+  return { blob: await packPng([img], { colors }), colors };
 }
 
 /**

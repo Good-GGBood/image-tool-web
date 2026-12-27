@@ -3,6 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { encodePngOptimized, squeezePng, LEVELS } from "../src/core/png.js";
+import { inspectPng } from "../src/core/pnginfo.js";
 
 const PNG_SIG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 
@@ -28,6 +29,26 @@ function fakeCanvas(width, height, paint) {
 }
 
 const bytes = async (blob) => new Uint8Array(await blob.arrayBuffer());
+
+test("极小图和半透明噪声图逐档生成完整 PNG，每块 CRC 正确", async () => {
+  const { default: decoder } = await import("upng-js");
+  let seed = 42137;
+  const byte = () => (seed = Math.imul(1664525, seed) + 1013904223 | 0) >>> 24;
+  for (const n of [1, 2, 4, 8, 16, 64]) {
+    const canvas = fakeCanvas(n, n, () => [byte(), byte(), byte(), byte()]);
+    const expected = canvas.getContext().getImageData().data.slice();
+    for (const { colors } of LEVELS) {
+      const file = await bytes((await encodePngOptimized(canvas, { colors })).blob);
+      const info = inspectPng(file);
+      assert.equal(info.truncated, false, n + "px / " + colors);
+      assert.deepEqual(info.badCrc, []);
+      assert.equal(info.chunks.at(-1).type, "IEND");
+      const decoded = new Uint8ClampedArray(decoder.toRGBA8(decoder.decode(file.buffer))[0]);
+      if (!colors) assert.deepEqual(decoded, expected);
+      assert.deepEqual(canvas.getContext().getImageData().data, expected);
+    }
+  }
+});
 
 test("无损档输出合法 PNG", async () => {
   const canvas = fakeCanvas(32, 24, (x, y) => [x * 8, y * 10, 128]);

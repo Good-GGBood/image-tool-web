@@ -2,43 +2,21 @@
 // 与「动图 GIF」的分工：那边只有 256 色、透明只有「全透/全不透」；这边保留 24 位色与 8 位 alpha，
 // 渐变、阴影、半透明边缘不会糊成色带。
 //
-// 编码交给已有依赖 upng-js（MIT，就是「PNG 瘦身」在用的那个，早就在包里，不新增任何字节）：
-// 它的 `encode(bufs,w,h,ps,dels,forbidPlte)` 在 bufs.length > 1 时按 APNG 写，逐帧时长取 dels，
-// acTL 的 num_plays 固定写 0（无限循环，跟浏览器默认一致）。不引 apng-js / apngasm / libapng：
-// 那些是解码器或 wasm 打包器，体积换不来这里没有的东西。
-//
-// 两个关键决定，都是量出来的（见 test/apng.test.js 与 docs/06）：
-//
-// 1. **始终传 forbidPlte = true**。upng 默认会让「颜色数 ≤ 256」的图走调色板（ctype 3 + PLTE + tRNS），
-//    而那条路上它自己写出来的文件**连它自己的解码器都读不对**（实测一帧 1536 字节错 1495 个）。
-//    强制真彩之后：无损档逐像素一致，量化档也能正常解回来。浏览器大概能读调色板那种，但「大概」不算判据。
-// 2. **ps = 0 与 ps > 0 不只是画质差别，还是体积策略的差别**：ps = 0 时 upng 每帧整幅写；
-//    ps > 0 时它做帧间差分，后续帧只写改动的那块矩形（两帧完全相同时缩成 1×1）。
-//    所以「无损」= 稳、像素一比一、体积约等于每帧一张 PNG；「量化」= 小，但有损。
-//
-// 自检（inspectApng）自己解 PNG 的块，不借 upng：结构对不对要由独立判据来判，
-// 拿编码器验证编码器等于没验（跟「条形码」那轮同一个道理）。
+// 与静态 PNG 共用容器写入器，继续使用 upng-js 的量化、滤波和压缩。
+// 无损档使用整幅 RGBA，量化档保留差分；避免调色板 APNG 在部分解码器中显示异常。
+import { packPng, SIGNATURE } from "./png-chunks.js";
 
 export const APNG_MIME = "image/png";
 
 export const DEFAULT = {
   delay: 200,
+  plays: 0, // 0 无限循环，正数表示总播放次数
   colors: 0, // 0 = 无损真彩（每帧整幅）；>0 = 量化 + 帧间差分
 };
 
 /** fcTL 的 delay 是 16 位无符号、分母固定 1000 —— 超过 60 秒就写不下。 */
 const MAX_DELAY_MS = 60000;
 const MIN_DELAY_MS = 20;
-
-let upngLib = null;
-async function loadUpng() {
-  if (!upngLib) {
-    const mod = await import("upng-js");
-    // upng-js 是 CJS，浏览器里经 Vite 预处理后可能挂 default 上，两种都兜住
-    upngLib = mod.default ?? mod;
-  }
-  return upngLib;
-}
 
 function clampDelay(ms) {
   const v = Math.round(Number(ms));
@@ -54,7 +32,7 @@ function clampColors(n) {
 
 /**
  * @param {Array<{data:Uint8ClampedArray,width:number,height:number}>} frames 尺寸必须一致
- * @param {{delay?:number,colors?:number}} opts delay 毫秒；colors 0 = 无损
+ * @param {{delay?:number,colors?:number,plays?:number}} opts delay 毫秒，colors 0 = 无损
  * @returns {Promise<Blob>}
  */
 export async function encodeAnimatedPng(frames, opts = {}) {
@@ -73,17 +51,12 @@ export async function encodeAnimatedPng(frames, opts = {}) {
 
   const delay = clampDelay(o.delay);
   const colors = clampColors(o.colors);
-  const { encode } = await loadUpng();
-
-  const bufs = list.map((f) => f.data);
-  const dels = list.map(() => delay);
-  const bytes = new Uint8Array(encode(bufs, w, h, colors, dels, true));
-  return new Blob([bytes], { type: APNG_MIME });
+  const count = Math.round(Number(o.plays));
+  const plays = Number.isFinite(count) ? Math.max(0, Math.min(0xffffffff, count)) : 0;
+  return packPng(list, { colors, delay, plays, trueColor: true });
 }
 
 // ---------------------------------------------------------------- 自检：直接解 PNG 的块
-
-const SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 
 function isPng(bytes) {
   for (let i = 0; i < 8; i += 1) if (bytes[i] !== SIGNATURE[i]) return false;
@@ -118,6 +91,7 @@ function u32(body, at) {
 export function inspectApng(bytes) {
   const chunks = readChunks(bytes);
   const names = chunks.map((c) => c.type);
+  if (names.at(-1) !== "IEND") throw new Error("缺少 IEND，文件被截断了");
   const ihdr = chunks.find((c) => c.type === "IHDR");
   if (!ihdr) throw new Error("没有 IHDR");
   const actl = chunks.find((c) => c.type === "acTL");

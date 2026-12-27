@@ -9,49 +9,14 @@
 // APNG 没有等价的纯 JS 解码器可用（upng 的 decode 对调色板 APNG 不可信，最后一帧还不填）。
 
 import { readChunks, inspectApng } from "./apng.js";
+import { SIGNATURE, crc32, makeChunk, u32 } from "./png-chunks.js";
+export { crc32, makeChunk };
 
 /** 一次最多切这么多帧（跟 gifdecode 的 MAX_FRAMES 一致） */
 export const MAX_FRAMES = 60;
 
 /** 这些块跟着走，否则颜色会被浏览器按另一套解释 */
 const CARRY = ["PLTE", "tRNS", "iCCP", "sRGB", "gAMA", "cHRM"];
-
-const SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
-
-const CRC_TABLE = (() => {
-  const t = new Int32Array(256);
-  for (let n = 0; n < 256; n += 1) {
-    let c = n;
-    for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-    t[n] = c;
-  }
-  return t;
-})();
-
-/** PNG 块用的 CRC-32（多项式 0xedb88320，初值与末值都取反） */
-export function crc32(bytes) {
-  let c = 0xffffffff;
-  for (let i = 0; i < bytes.length; i += 1) c = CRC_TABLE[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
-  return (c ^ 0xffffffff) >>> 0;
-}
-
-function u32(v) {
-  return new Uint8Array([(v >>> 24) & 0xff, (v >>> 16) & 0xff, (v >>> 8) & 0xff, v & 0xff]);
-}
-
-/** 拼一个完整块：长度 + 类型 + 数据 + CRC */
-export function makeChunk(type, body) {
-  const data = body instanceof Uint8Array ? body : new Uint8Array(body);
-  const typeBytes = new Uint8Array([...type].map((ch) => ch.charCodeAt(0)));
-  const typed = new Uint8Array(4 + data.length);
-  typed.set(typeBytes, 0);
-  typed.set(data, 4);
-  const out = new Uint8Array(12 + data.length);
-  out.set(u32(data.length), 0);
-  out.set(typed, 4);
-  out.set(u32(crc32(typed)), 8 + data.length);
-  return out;
-}
 
 function concat(parts) {
   let total = 0;

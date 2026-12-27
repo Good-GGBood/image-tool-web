@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { inspectPng } from "../src/core/pnginfo.js";
+import { framePngs } from "../src/core/apngsplit.js";
 
 import {
   APNG_MIME,
@@ -93,6 +95,34 @@ test("默认档与可选色数", () => {
   assert.equal(DEFAULT.delay, 200);
   assert.equal(DEFAULT.colors, 0);
   assert.equal(APNG_MIME, "image/png");
+});
+
+test("1×1 半透明动画写全每帧，支持精确时长和有限播放", async () => {
+  const colors = [[1, 2, 3, 127], [100, 101, 102, 220], [80, 20, 10, 255]];
+  const frames = colors.map(color => solid(1, 1, color));
+  const bytes = await blobBytes(await encodeAnimatedPng(frames, { delay: 137, plays: 3 }));
+  const check = inspectApng(bytes);
+  assert.equal(check.plays, 3);
+  assert.deepEqual(check.delays, [137, 137, 137]);
+  assert.deepEqual(inspectPng(bytes).badCrc, []);
+  const split = framePngs(bytes);
+  assert.equal(split.frames.length, 3);
+  for (const [i, frame] of split.frames.entries()) {
+    const [decoded] = await decodeFrames(frame.png);
+    assert.deepEqual([...decoded], colors[i]);
+  }
+  assert.throws(() => inspectApng(bytes.slice(0, -12)), /IEND/);
+});
+
+test("播放次数限制在无符号 32 位范围，单帧保持为静态 PNG", async () => {
+  const frames = [solid(2, 2, [255, 0, 0]), solid(2, 2, [0, 0, 255])];
+  for (const [plays, expected] of [[-1, 0], [NaN, 0], [1, 1], [2 ** 32, 0xffffffff]]) {
+    const bytes = await blobBytes(await encodeAnimatedPng(frames, { plays, colors: 64 }));
+    assert.equal(inspectApng(bytes).plays, expected);
+    assert.deepEqual(inspectPng(bytes).badCrc, []);
+  }
+  const one = await blobBytes(await encodeAnimatedPng([frames[0]], { plays: 3 }));
+  assert.equal(inspectApng(one).plays, null);
 });
 
 test("readChunks 能拆出 IHDR 与 IEND，块长度读得准", () => {

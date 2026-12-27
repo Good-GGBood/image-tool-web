@@ -53,7 +53,25 @@ export function apngPanel(ws) {
 
       const rateChips = chips(RATES.map(([ms, label]) => [String(ms), label]), String(opts.delay), (key) => {
         opts.delay = Number(key);
+        delay.value = key;
         refresh();
+      });
+      const delay = el("input", {
+        type: "number", min: 20, max: 60000, step: 1, required: true, value: opts.delay,
+        oninput: () => {
+          if (!delay.validity.valid) return;
+          opts.delay = delay.valueAsNumber;
+          rateChips.set(String(opts.delay));
+          refresh();
+        },
+      });
+      const plays = el("input", {
+        type: "number", min: 0, max: 4294967295, step: 1, required: true, value: opts.plays,
+        oninput: () => {
+          if (!plays.validity.valid) return;
+          opts.plays = plays.valueAsNumber;
+          refresh();
+        },
       });
 
       const qualityChips = chips(QUALITY, String(opts.colors), (key) => {
@@ -87,7 +105,8 @@ export function apngPanel(ws) {
         const rows = [
           statRow("帧数", `${ws.docs.length} 帧`),
           statRow("画幅", `${width} × ${height}`),
-          statRow("时长", `${sec.toFixed(2)} 秒`),
+          statRow("每轮时长", `${sec.toFixed(2)} 秒`),
+          statRow("播放", opts.plays ? opts.plays + " 次" : "无限循环"),
           statRow("帧率", `${(1000 / opts.delay).toFixed(1)} 帧/秒`),
           statRow("压缩", opts.colors ? `${opts.colors} 色 + 帧间差分` : "无损真彩"),
         ];
@@ -101,26 +120,31 @@ export function apngPanel(ws) {
       let busy = false;
 
       async function run() {
-        if (busy || ws.docs.length < 2) return;
+        if (busy || ws.docs.length < 2 || !delay.reportValidity() || !plays.reportValidity()) return;
         busy = true;
         exportBtn.disabled = true;
         copy.textContent = "";
         ws.status.show(`正在编码 ${ws.docs.length} 帧…`);
         try {
           const { width, height } = frameSize();
+          const base = stripExt(baseName(ws.docs[0].file.name)) || "anim";
           const frames = ws.docs.map((d) => toFrame(d, width, height));
-          const blob = await encodeAnimatedPng(frames, opts);
+          const settings = { ...opts };
+          const blob = await encodeAnimatedPng(frames, settings);
           // 写完自己验一遍结构：帧数、序号、每帧矩形都从字节里读回来，不信编码器的返回值
           const bytes = new Uint8Array(await blob.arrayBuffer());
           const check = inspectApng(bytes);
-          const base = stripExt(baseName(ws.docs[0].file.name)) || "anim";
-          download(new Blob([bytes], { type: blob.type }), `${base}-anim.png`);
+          if (!check.seqOk || check.frames !== frames.length || check.rects.length !== frames.length ||
+              check.plays !== settings.plays || check.delays.some(ms => ms !== settings.delay)) {
+            throw new Error("动画帧或播放参数未通过检查");
+          }
+          download(blob, `${base}-anim.png`);
 
           const full = check.rects.filter((r) => r.width === check.width && r.height === check.height).length;
           copy.textContent =
             `已导出 ${formatBytes(bytes.length)} · ${check.frames} 帧 · 自检通过：` +
             `序号 ${check.seqOk ? "连续" : "断了"}，${full}/${check.rects.length} 帧整幅` +
-            `${check.plays === 0 ? "，无限循环" : ""}`;
+            (check.plays === 0 ? "，无限循环" : "，播放 " + check.plays + " 次");
           ws.status.done(`已导出 ${formatBytes(bytes.length)}`);
         } catch (err) {
           ws.toast(`编码失败：${err.message}`, { type: "error" });
@@ -132,6 +156,7 @@ export function apngPanel(ws) {
       }
 
       const exportBtn = primaryBtn("编成 APNG 并下载", () => run());
+      exportBtn.dataset.ownState = "true";
 
       function syncBtn() {
         exportBtn.disabled = busy || ws.docs.length < 2;
@@ -145,7 +170,9 @@ export function apngPanel(ws) {
       return {
         nodes: [
           group("帧", hint("左边有几张图就有几帧，列表顺序就是播放顺序。")),
-          group("节奏", rateChips, field("长边", edge.input, edge.out)),
+          group("节奏", rateChips, field("每帧时长（毫秒）", delay),
+            field("播放次数", plays), hint("每帧 20 到 60000 毫秒。播放次数填 0 表示无限循环。")),
+          group("画幅", field("长边", edge.input, edge.out)),
           group("画质", qualityChips, hint(NOTE)),
           group("结果", info, exportBtn, copy),
         ],
