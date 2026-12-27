@@ -3,6 +3,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
+import { canvasRegions } from "../src/core/redact.js";
 import {
   createState,
   outputSize,
@@ -13,6 +14,36 @@ import {
 } from "../src/core/transform.js";
 
 const ROTATIONS = [0, 90, 180, 270];
+
+function nearRect(actual, expected) {
+  for (const key of ["x", "y", "w", "h"]) {
+    assert.ok(Math.abs(actual[key] - expected[key]) < 1e-6, key + " 应为 " + expected[key] + "，得到 " + actual[key]);
+  }
+}
+
+test("极窄图独立取整两轴，源图首尾和中段遮挡映射到正确位置", () => {
+  const s = { ...createState(1, 2400), resize: { maxEdge: 800 } };
+  const size = outputSize(s);
+  assert.deepEqual(size, { width: 1, height: 800 });
+  nearRect(rectToSource({ x: 0, y: 0, w: 1, h: 800 }, s, size), s.crop);
+  const regions = [0, 1200, 2399].map(y => ({ x: 0, y, w: 1, h: 1, mode: "solid" }));
+  assert.deepEqual(canvasRegions(regions, s, size).map(r => [r.y, r.h]), [[0, 1], [400, 1], [799, 1]]);
+  s.rotate = 90;
+  assert.deepEqual(canvasRegions(regions, s, outputSize(s)).map(r => [r.x, r.w]), [[799, 1], [399, 1], [0, 1]]);
+});
+
+test("独立指定宽高时，所有旋转、翻转组合都把整个裁剪区映射到完整输出", () => {
+  const crop = { x: 11, y: 23, w: 17, h: 900 };
+  const part = { x: 13, y: 120, w: 8, h: 376 };
+  for (const rotate of ROTATIONS) for (const flipH of [false, true]) for (const flipV of [false, true]) {
+    const s = { crop, rotate, flipH, flipV, resize: { w: 53, h: 109 } };
+    const size = outputSize(s);
+    const full = { x: 0, y: 0, w: 53, h: 109 };
+    nearRect(rectToSource(full, s, size), crop);
+    nearRect(sourceRectToOutput(crop, s, size), full);
+    nearRect(rectToSource(sourceRectToOutput(part, s, size), s, size), part);
+  }
+});
 
 test("createState 把整图作为裁剪区", () => {
   const s = createState(3000, 2000);

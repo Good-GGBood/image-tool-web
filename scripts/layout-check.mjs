@@ -40,6 +40,18 @@ async function save(label, expectedName) {
   await download.delete();
   return bytes;
 }
+async function samplePng(bytes, points) {
+  return page.evaluate(async ([bytes, points]) => {
+    const bitmap = await createImageBitmap(new Blob([new Uint8Array(bytes)]));
+    try {
+      const ctx = new OffscreenCanvas(bitmap.width, bitmap.height).getContext("2d");
+      ctx.drawImage(bitmap, 0, 0);
+      return points.map(([x, y]) => [...ctx.getImageData(x, y, 1, 1).data]);
+    } finally {
+      bitmap.close();
+    }
+  }, [Array.from(bytes), points]);
+}
 async function cancel(label) {
   const before = downloads;
   await button(label).evaluate(b => { b.click(); b.click(); });
@@ -112,16 +124,34 @@ try {
   assert.ok(await side.getByLabel("中缝").isHidden());
   await button("PNG").click();
   const front = await save("导出印张", "red-1正.png");
-  const pixel = await page.evaluate(async bytes => {
-    const bitmap = await createImageBitmap(new Blob([new Uint8Array(bytes)]));
-    const ctx = new OffscreenCanvas(bitmap.width, bitmap.height).getContext("2d");
-    ctx.drawImage(bitmap, 0, 0);
-    const value = ctx.getImageData(Math.round(bitmap.width * 0.75), Math.round(bitmap.height * 0.5), 1, 1);
-    bitmap.close();
-    return [...value.data];
-  }, Array.from(front));
+  const [pixel] = await samplePng(front, [[630, 295]]);
   assert.deepEqual(pixel, [255, 0, 0, 255]);
   console.log("装订印张按 A4 横向输出正反两面，双面模式用满纸张可用宽度");
+
+  const strip = await page.evaluate(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 1;
+    canvas.height = 2400;
+    const ctx = canvas.getContext("2d");
+    ["#f00", "#0f0", "#00f"].forEach((color, i) => {
+      ctx.fillStyle = color;
+      ctx.fillRect(0, i * 800, 1, 800);
+    });
+    return canvas.toDataURL().split(",")[1];
+  });
+  await load("compress", [{ name: "strip.png", mimeType: "image/png", buffer: Buffer.from(strip, "base64") }]);
+  await button("PNG").click();
+  await button("800").click();
+  const expected = [[255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255]];
+  const resized = await save("压缩并下载", "strip-compressed.png");
+  assert.deepEqual([resized.readUInt32BE(16), resized.readUInt32BE(20)], [1, 800]);
+  assert.deepEqual(await samplePng(resized, [[0, 24], [0, 400], [0, 775]]), expected);
+  const pv = await page.locator("#stage canvas").first().evaluate(c => {
+    const ctx = c.getContext("2d");
+    return [c.clientWidth, ...[24, 400, 775].map(y => [...ctx.getImageData(0, y, 1, 1).data])];
+  });
+  assert.deepEqual(pv, [1, ...expected]);
+  console.log("单像素宽长图缩小后的三段颜色、预览和实际下载一致");
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();

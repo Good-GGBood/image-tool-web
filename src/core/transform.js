@@ -41,10 +41,16 @@ export function outputSize(state) {
     return { width, height };
   }
   if (!r || !r.w) return { width: w, height: h };
-  if (r.h) return { width: Math.round(r.w), height: Math.round(r.h) };
+  if (r.h) return { width: Math.max(1, Math.round(r.w)), height: Math.max(1, Math.round(r.h)) };
   // 只给宽时按比例
-  const width = Math.round(r.w);
+  const width = Math.max(1, Math.round(r.w));
   return { width, height: Math.max(1, Math.round((h / w) * width)) };
+}
+
+// 即使是等比缩放，宽高分别取整后实际比例也会不同。绘制和坐标换算必须共用两个轴的比例。
+function axisScales(crop, size, rotate) {
+  const [w, h] = rotatedSize(size.width, size.height, rotate);
+  return [w / crop.w, h / crop.h];
 }
 
 /**
@@ -59,10 +65,7 @@ export function paint(ctx, source, state, size) {
   const rotate = ((state.rotate || 0) % 360 + 360) % 360;
   const rad = (rotate * Math.PI) / 180;
 
-  // 旋转后占位（在 canvas 未旋转坐标系里的边界）:
-  const spanW = rotate % 180 === 0 ? size.width : size.height;
-  const spanH = rotate % 180 === 0 ? size.height : size.width;
-  const scale = spanW / c.w;
+  const [scaleX, scaleY] = axisScales(c, size, rotate);
 
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.imageSmoothingEnabled = true;
@@ -72,7 +75,7 @@ export function paint(ctx, source, state, size) {
   ctx.translate(size.width / 2, size.height / 2);
   ctx.rotate(rad);
   ctx.scale(state.flipH ? -1 : 1, state.flipV ? -1 : 1);
-  ctx.scale(scale, scale);
+  ctx.scale(scaleX, scaleY);
   ctx.drawImage(source, c.x, c.y, c.w, c.h, -c.w / 2, -c.h / 2, c.w, c.h);
   ctx.setTransform(1, 0, 0, 1, 0, 0);
 }
@@ -83,13 +86,13 @@ export function paint(ctx, source, state, size) {
  * @param {number} u 画布坐标 x
  * @param {number} v 画布坐标 y
  * @param {object} state 同一个 state（crop 决定中心，rotate/flip 决定朝向）
- * @param {{width:number,height:number}} size 输出画布尺寸（未 resize）
+ * @param {{width:number,height:number}} size 实际输出或预览画布尺寸
  */
 export function outputToSource(u, v, state, size) {
   const c = state.crop ?? { x: 0, y: 0, w: size.width, h: size.height };
   const rotate = ((state.rotate || 0) % 360 + 360) % 360;
   const rad = (rotate * Math.PI) / 180;
-  const scale = (rotate % 180 === 0 ? size.width : size.height) / c.w;
+  const [scaleX, scaleY] = axisScales(c, size, rotate);
   const fh = state.flipH ? -1 : 1;
   const fv = state.flipV ? -1 : 1;
 
@@ -102,7 +105,7 @@ export function outputToSource(u, v, state, size) {
   const a1 = a2 / fh;
   const b1 = b2 / fv;
 
-  return { x: c.x + c.w / 2 + a1 / scale, y: c.y + c.h / 2 + b1 / scale };
+  return { x: c.x + c.w / 2 + a1 / scaleX, y: c.y + c.h / 2 + b1 / scaleY };
 }
 
 /**
@@ -124,10 +127,10 @@ function sourceToOutput(sx, sy, state, size) {
   const c = state.crop ?? { x: 0, y: 0, w: size.width, h: size.height };
   const rotate = ((state.rotate || 0) % 360 + 360) % 360;
   const rad = (rotate * Math.PI) / 180;
-  const scale = (rotate % 180 === 0 ? size.width : size.height) / c.w;
+  const [scaleX, scaleY] = axisScales(c, size, rotate);
 
-  const X = (state.flipH ? -1 : 1) * (sx - (c.x + c.w / 2)) * scale;
-  const Y = (state.flipV ? -1 : 1) * (sy - (c.y + c.h / 2)) * scale;
+  const X = (state.flipH ? -1 : 1) * (sx - (c.x + c.w / 2)) * scaleX;
+  const Y = (state.flipV ? -1 : 1) * (sy - (c.y + c.h / 2)) * scaleY;
   return {
     x: size.width / 2 + X * Math.cos(rad) - Y * Math.sin(rad),
     y: size.height / 2 + X * Math.sin(rad) + Y * Math.cos(rad),

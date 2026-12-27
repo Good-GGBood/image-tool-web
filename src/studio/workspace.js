@@ -500,8 +500,9 @@ export function createWorkspace(host) {
       g.drawImage(doc.source, 0, 0, doc.width, doc.height, 0, 0, w, h);
       srcCache = { doc, canvas, scale: need };
     }
-    const k = srcCache.scale;
-    paint(ctx, srcCache.canvas, { ...s, crop: { x: c.x * k, y: c.y * k, w: c.w * k, h: c.h * k } }, pv);
+    const sx = srcCache.canvas.width / doc.width;
+    const sy = srcCache.canvas.height / doc.height;
+    paint(ctx, srcCache.canvas, { ...s, crop: { x: c.x * sx, y: c.y * sy, w: c.w * sx, h: c.h * sy } }, pv);
   }
 
   /** 前后对比：左边重画一遍原样，右边留着当前结果，中间一条分界线 */
@@ -576,8 +577,8 @@ export function createWorkspace(host) {
 
     canvas.width = pv.width;
     canvas.height = pv.height;
-    canvas.style.width = `${Math.round(pv.width * k)}px`;
-    canvas.style.height = `${Math.round(pv.height * k)}px`;
+    canvas.style.width = `${Math.max(1, Math.round(pv.width * k))}px`;
+    canvas.style.height = `${Math.max(1, Math.round(pv.height * k))}px`;
     // preview 描述"画布此刻画的是哪块像素"，浮层与导出都按 out.width / preview.width 换算
     ws.preview = { width: pv.width, height: pv.height, out, scale: (pv.width * k) / out.width };
 
@@ -2155,8 +2156,8 @@ export function effectDefaults() {
 
 export function currentCanvas(ws, maxEdge = 0) {
   const out = outputSize(ws.state);
-  const k = maxEdge ? Math.min(1, maxEdge / Math.max(out.width, out.height)) : 1;
-  const state = k < 1 ? { ...ws.state, resize: { w: Math.max(1, Math.round(out.width * k)) } } : ws.state;
+  const fit = maxEdge > 0 && fitPreview(out.width, out.height, maxEdge);
+  const state = fit && fit.scale < 1 ? { ...ws.state, resize: { w: fit.width, h: fit.height } } : ws.state;
 
   const regions = canvasRegions(ws.regions, state, outputSize(state));
 
