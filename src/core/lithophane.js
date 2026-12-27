@@ -176,7 +176,7 @@ export function buildStl(data, width, height, opts) {
   const tris = triangleCountOf(cols, rows);
   const bytes = new Uint8Array(HEADER_BYTES + tris * TRI_BYTES);
   const view = new DataView(bytes.buffer);
-  const header = "image-tool lithophane";
+  const header = "image-tool-web lithophane";
   for (let i = 0; i < header.length && i < 79; i++) bytes[i] = header.charCodeAt(i);
   view.setUint32(80, tris, true);
 

@@ -135,7 +135,7 @@ const num = (v) => {
 export function cssText(entries, atlas, opts = {}) {
   const o = normalize(opts);
   const image = opts.imageName || "sprite.png";
-  const lines = ["/* 雪碧图：由 image-tool 生成 */"];
+  const lines = ["/* 雪碧图：由 image-tool-web 生成 */"];
   entries.forEach((e, i) => {
     const at = atlas.cells[i];
     if (!at) return;
