@@ -58,13 +58,24 @@ export function createImportQueue(decode = decodeImage) {
         signal.removeEventListener("abort", release);
       }
     });
-    tail = job.catch(() => {});
-    return job;
+    // 原生解码可能很久才返回。取消时先放行调用方和排队批次；
+    // job 仍持有旧 signal，负责关闭迟到的位图，不会回填新列表。
+    let onCancel;
+    const cancelled = new Promise(resolve => {
+      onCancel = () => resolve(null);
+      signal.addEventListener("abort", onCancel, { once: true });
+    });
+    const result = Promise.race([job, cancelled]).finally(() => {
+      signal.removeEventListener("abort", onCancel);
+    });
+    tail = result.catch(() => {});
+    return result;
   }
 
   function cancel() {
     session.abort();
     session = new AbortController();
+    tail = Promise.resolve();
   }
   return { add, cancel };
 }

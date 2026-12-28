@@ -51,6 +51,17 @@ try {
   await page.waitForFunction(() => window.released.includes("slow-two.png"));
   assert.deepEqual(await page.evaluate(() => window.released), ["one.png", "slow-two.png"]);
   assert.equal(await docs.count(), 0);
+  // 卡住的原生解码不能阻塞取消后新选的文件，也不能事后替换当前图。
+  await input.setInputFiles(file("slow-stale.png"));
+  await pending();
+  await page.getByText("取消导入").click();
+  await input.setInputFiles(file("retry.png"));
+  await docs.first().waitFor();
+  assert.deepEqual(await names(), ["retry.png"]);
+  await release();
+  await page.waitForFunction(() => window.released.includes("slow-stale.png"));
+  assert.deepEqual(await names(), ["retry.png"]);
+  await page.locator(".doc-del").first().click();
   await input.setInputFiles(file("slow-A.png"));
   await pending();
   await input.setInputFiles({ ...file("B.PNG"), mimeType: "application/octet-stream" });
@@ -81,8 +92,12 @@ try {
 
   await input.setInputFiles(["图10.png", "图2.png", "图1.png"].map(file));
   await docs.nth(2).waitFor();
+  // 大批图片切换和预排不应重建整条缩略图。用节点身份检查，而不是不稳定的耗时阈值。
+  await docs.evaluateAll(items => { window.originalRows = items; });
   await docs.first().focus();
   await page.keyboard.press("ArrowRight");
+  assert.ok(await docs.evaluateAll(items => items.every((item, i) => item === window.originalRows[i])));
+  assert.ok(await docs.nth(1).evaluate(item => document.activeElement === item));
   assert.equal(await docs.nth(1).getAttribute("aria-pressed"), "true");
   await page.keyboard.press("Alt+Home");
   assert.deepEqual(await names(), ["图2.png", "图10.png", "图1.png"]);
@@ -108,6 +123,14 @@ try {
   await order.getByLabel("排序方式").selectOption("original");
   await order.getByText("应用顺序").click();
   assert.deepEqual(await names(), ["图10.png", "图2.png", "图1.png"]);
+  assert.ok(await docs.evaluateAll(items => items.every((item, i) => item === window.originalRows[i])));
+  await page.locator(".doc-del").nth(1).click();
+  assert.deepEqual(await names(), ["图10.png", "图1.png"]);
+  await docs.nth(1).click();
+  assert.equal(await docs.nth(1).getAttribute("aria-pressed"), "true");
+  await page.locator(".doc-del").first().click();
+  assert.deepEqual(await names(), ["图1.png"]);
+  assert.equal(await docs.first().getAttribute("draggable"), "false");
   console.log("缩略图切换、键盘移动、拖动、窄屏排序、取消和恢复导入顺序通过");
   assert.deepEqual(errors, []);
   console.log("导入排序、取消、清空、通用 MIME 和跨面板位图释放通过");

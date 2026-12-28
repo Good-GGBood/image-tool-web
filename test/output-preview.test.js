@@ -70,6 +70,29 @@ test("取消下载或关闭面板会丢掉迟到结果，异常后可重新估�
   await assert.rejects(preview.read(), { name: "AbortError" });
 });
 
+test("取消后立刻重试不复用已取消的编码，仍按顺序释放画布", async () => {
+  let calls = 0;
+  let release;
+  const preview = createOutputPreview(async () => {
+    if (++calls === 1) await new Promise(resolve => { release = resolve; });
+    return file(calls);
+  });
+  const stop = new AbortController();
+  const old = preview.read(stop.signal);
+  await Promise.resolve();
+  stop.abort();
+  const retry = preview.read();
+  await Promise.resolve();
+  assert.equal(calls, 1);
+  release();
+  const [first, second] = await Promise.allSettled([old, retry]);
+  assert.equal(first.reason.name, "AbortError");
+  assert.equal(second.status, "fulfilled");
+  assert.equal(second.value.blob.size, 2);
+  assert.equal(await preview.read(), second.value);
+  preview.dispose();
+});
+
 test("后台估算完成后能直接下载，手动失效会取消未开始的定时任务", async () => {
   let done;
   let calls = 0;

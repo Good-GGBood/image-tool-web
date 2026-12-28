@@ -938,48 +938,73 @@ export function createWorkspace(host) {
   });
 
   // ---------- 图片列表 ----------
+  // 缩略图、按钮及监听器跟随文档。排序后按文档查下标，不能捕获创建时的位置。
+  const docRows = new WeakMap();
+  function rowFor(doc) {
+    const cached = docRows.get(doc);
+    if (cached) return cached;
+    const del = el("button.doc-del", {
+      type: "button",
+      title: "移除这张",
+      "aria-label": `移除 ${doc.file.name}`,
+      html: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>`,
+    });
+    const thumb = el("canvas.doc-thumb", { width: 88, height: 88, "aria-hidden": "true" });
+    const k = Math.max(88 / doc.width, 88 / doc.height);
+    const w = doc.width * k, h = doc.height * k;
+    thumb.getContext("2d").drawImage(doc.source, (88 - w) / 2, (88 - h) / 2, w, h);
+    doc.thumb = thumb;
+    const open = el("button.doc-open", {
+      type: "button", "aria-keyshortcuts": "ArrowLeft ArrowRight Alt+ArrowLeft Alt+ArrowRight Home End",
+    }, thumb,
+      el("span.doc-name", { text: doc.file.name }),
+      el("span.doc-meta", { text: `${doc.width} × ${doc.height} · ${formatBytes(doc.file.size)}` }),
+    );
+    const row = el("div.doc-row", { title: doc.file.name }, open, del);
+    row.addEventListener("click", () => {
+      ws.select(ws.docs.indexOf(doc));
+      open.focus({ preventScroll: true });
+    });
+    del.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const i = ws.docs.indexOf(doc);
+      if (i < 0) return;
+      ws.removeDoc(i);
+      // 键盘删除后落在相邻图片上，避免焦点丢到页面开头或连续误删。
+      const next = ws.docs[Math.min(i, ws.docs.length - 1)];
+      if (next) rowFor(next).open.focus();
+      else drop.querySelector(".dropzone").focus();
+    });
+    const item = { row, open };
+    docRows.set(doc, item);
+    return item;
+  }
+
+  function syncRow(doc) {
+    const { row, open } = rowFor(doc);
+    const selected = doc === ws.doc;
+    row.classList.toggle("is-active", selected);
+    row.classList.toggle("is-edited", Boolean(doc.edited));
+    open.setAttribute("aria-pressed", String(selected));
+    open.draggable = ws.docs.length > 1;
+    return row;
+  }
+
   function renderList() {
     syncMaskNote();
     sort.hidden = ws.docs.length < 2;
     docCount.textContent = String(ws.docs.length);
-    const lastScroll = docList.scrollLeft;
-    docList.replaceChildren();
     if (!ws.docs.length) {
-      docList.append(el("div.doc-empty", { text: "还没有图片" }));
+      docList.replaceChildren(el("div.doc-empty", { text: "还没有图片" }));
       return;
     }
-    ws.docs.forEach((doc, i) => {
-      const del = el("button.doc-del", {
-        type: "button",
-        title: "移除这张",
-        "aria-label": `移除 ${doc.file.name}`,
-        html: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>`,
-      });
-      if (!doc.thumb) {
-        const thumb = el("canvas", { width: 88, height: 88, class: "doc-thumb", "aria-hidden": "true" });
-        const k = Math.max(88 / doc.width, 88 / doc.height);
-        const w = doc.width * k, h = doc.height * k;
-        thumb.getContext("2d").drawImage(doc.source, (88 - w) / 2, (88 - h) / 2, w, h);
-        doc.thumb = thumb;
-      }
-      const row = el("div.doc-row" + (i === ws.active ? ".is-active" : "") + (doc.edited ? ".is-edited" : ""), { title: doc.file.name },
-        el("button.doc-open", {
-          type: "button", "aria-pressed": String(i === ws.active), draggable: String(ws.docs.length > 1),
-          "aria-keyshortcuts": "ArrowLeft ArrowRight Alt+ArrowLeft Alt+ArrowRight Home End",
-        }, doc.thumb,
-          el("span.doc-name", { text: doc.file.name }),
-          el("span.doc-meta", { text: `${doc.width} × ${doc.height} · ${formatBytes(doc.file.size)}` }),
-        ), del,
-      );
-      row.addEventListener("click", () => {
-        ws.select(i);
-        docList.children[i]?.querySelector(".doc-open")?.focus({ preventScroll: true });
-      });
-      del.addEventListener("click", (e) => { e.stopPropagation(); ws.removeDoc(i); });
-      docList.append(row);
-    });
-    docList.scrollLeft = lastScroll;
-    docList.children[ws.active]?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    const rows = ws.docs.map(syncRow);
+    if (docList.childElementCount !== rows.length || rows.some((row, i) => docList.children[i] !== row)) {
+      const lastScroll = docList.scrollLeft;
+      docList.replaceChildren(...rows);
+      docList.scrollLeft = lastScroll;
+    }
+    rows[ws.active]?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }
   ws.renderList = renderList;
   bindDocStrip(ws);
@@ -1045,10 +1070,14 @@ export function createWorkspace(host) {
 
   ws.select = (i) => {
     if (i === ws.active || !ws.docs[i]) return;
+    const previous = ws.doc;
     parkDoc();
     ws.active = i;
     adoptDoc();
-    renderList();
+    // 普通切图只更新前后两项，不重排整条列表，也不打断当前焦点。
+    if (previous) syncRow(previous);
+    syncRow(ws.doc).scrollIntoView({ block: "nearest", inline: "nearest" });
+    syncMaskNote();
     ws.syncStatus();
     emit("select", { doc: ws.doc, index: i });
   };
@@ -1114,7 +1143,13 @@ export function createWorkspace(host) {
 
   // ---------- 导出单张 ----------
   let exporting = null;
-  ws.cancelExport = () => exporting?.abort();
+  ws.cancelExport = () => {
+    if (!exporting) return;
+    const previous = exporting;
+    exporting = null;
+    status.endExport();
+    previous.abort();
+  };
   ws.export = async (opts = {}, prepared = null) => {
     const doc = ws.doc;
     if (!doc) { toast("先选一张图片", { type: "error" }); return null; }
@@ -1140,8 +1175,11 @@ export function createWorkspace(host) {
       }
       return null;
     } finally {
-      exporting = null;
-      status.endExport();
+      // 取消后可立即导出另一张，旧编码结束不能撤掉新任务的进度条。
+      if (exporting?.signal === signal) {
+        exporting = null;
+        status.endExport();
+      }
     }
   };
 

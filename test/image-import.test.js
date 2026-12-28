@@ -83,6 +83,30 @@ test("取消时立即释放已有位图、清理迟到结果、跳过排队批�
   assert.deepEqual(closed, [1, 2]);
 });
 
+test("取消后不必等旧解码完成：排队批次立即结束，新图可先返回", async () => {
+  const slow = gate();
+  const decoded = [], closed = [], settled = [];
+  const queue = createImportQueue(async file => {
+    decoded.push(file);
+    if (file === "slow") await slow.wait;
+    return { source: { close: () => closed.push(file) } };
+  });
+  const old = queue.add(["slow", "skip"]).then(result => settled.push(result));
+  const queued = queue.add(["queued"]).then(result => settled.push(result));
+  await tick();
+  queue.cancel();
+  const fresh = queue.add(["new"]).then(result => settled.push(result[0].file));
+  await tick();
+  try {
+    assert.deepEqual(decoded, ["slow", "new"]);
+    assert.deepEqual(settled, [null, null, "new"]);
+  } finally {
+    slow.open();
+    await Promise.all([old, queued, fresh]);
+  }
+  assert.deepEqual(closed, ["slow"]);
+});
+
 test("堆栈按剩余帧位和单图大小过滤，过大文件不占帧位", async () => {
   const queue = createImportQueue(file => ({ source: file.size }));
   const skipped = [];

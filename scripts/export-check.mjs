@@ -131,6 +131,14 @@ try {
   }
   await holdExport();
   await cancel.click();
+  // 上一次尚未返回时允许重试。迟到结果不得下载，也不得关闭新任务的取消入口。
+  await cancel.waitFor({ state: "hidden" });
+  await downloadButton.click();
+  await page.waitForFunction(() => window.pending.length === 2);
+  await page.evaluate(() => window.pending.shift()());
+  assert.ok(await cancel.isVisible());
+  assert.deepEqual(await page.evaluate(() => window.sent), []);
+  await cancel.click();
   await releaseExport();
   await holdExport();
   await page.locator(".doc-open").nth(1).click();

@@ -35,7 +35,10 @@ export function createOutputPreview(encode, { delay = 230, maxBytes = 8 * 1024 *
       idle = ready.then(() => {}, () => {});
     }
     const { controller, ready } = current;
-    const abort = () => controller.abort();
+    // 重试要排在旧编码之后，而不是再次等待已取消的同一个 Promise。
+    const abort = () => {
+      if (current?.controller === controller) invalidate();
+    };
     signal?.addEventListener("abort", abort, { once: true });
     try {
       return await ready;
