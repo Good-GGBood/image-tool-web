@@ -19,6 +19,7 @@
  * 零 DOM，只吃字节。
  */
 
+import { rebuildTiff } from "./tiff-filter.js";
 import { crc32 } from "./metawrite.js";
 
 /** 隐私等级：high 必须删，mid 看场合，low 删了会坏图。 */
@@ -49,6 +50,13 @@ export const EXIF_TAGS = {
   0x8827: { name: "ISO", level: "mid" },
   0x9003: { name: "拍摄时间", level: "high" },
   0x9004: { name: "数字化时间", level: "high" },
+  0x9010: { name: "修改时区", level: "mid" },
+  0x9011: { name: "拍摄时区", level: "high" },
+  0x9012: { name: "数字化时区", level: "high" },
+  0x9290: { name: "修改时间小数秒", level: "mid" },
+  0x9291: { name: "拍摄时间小数秒", level: "high" },
+  0x9292: { name: "数字化时间小数秒", level: "high" },
+  0xa001: { name: "色彩空间", level: "low" },
   0x920a: { name: "焦距", level: "mid" },
   0xa002: { name: "像素宽", level: "low" },
   0xa003: { name: "像素高", level: "low" },
@@ -106,6 +114,7 @@ export const PNG_CHUNKS = {
 export const DEFAULT = {
   removeHigh: true,
   removeMid: false,
+  removeXmp: true,
   removeCom: true, // JPEG 注释段，几乎总是导出软件塞的
   removeApp13: true, // Photoshop IRB：XMP、历史记录、缩略图
 };
@@ -136,6 +145,7 @@ export function normalize(opts) {
   return {
     removeHigh: o.removeHigh !== false,
     removeMid: o.removeMid === true,
+    removeXmp: o.removeXmp == null ? o.removeHigh !== false : o.removeXmp === true,
     removeCom: o.removeCom !== false,
     removeApp13: o.removeApp13 !== false,
   };
@@ -144,7 +154,7 @@ export function normalize(opts) {
 /** 一个开关都不用，就是「什么都不删」。 */
 export function isIdentity(opts) {
   const o = normalize(opts);
-  return !o.removeHigh && !o.removeMid && !o.removeCom && !o.removeApp13;
+  return !o.removeHigh && !o.removeMid && !o.removeXmp && !o.removeCom && !o.removeApp13;
 }
 
 /* ----------------------------------------------------------------- 扫描 */
@@ -161,8 +171,10 @@ export function jpegSegments(bytes) {
   while (p + 4 <= bytes.length) {
     if (bytes[p] !== 0xff) break;
     const marker = bytes[p + 1];
+    if (marker === 0xff) { p++; continue; }
+    if (marker === MARK.EOI || marker === 0) break;
     // 无长度的标记
-    if (marker === 0xd8 || marker === 0xd9 || (marker >= 0xd0 && marker <= 0xd7) || marker === 0x01) {
+    if (marker === 0xd8 || (marker >= 0xd0 && marker <= 0xd7) || marker === 0x01) {
       p += 2;
       continue;
     }
@@ -190,21 +202,22 @@ function markerName(m) {
 export function isExifSegment(bytes, seg) {
   const p = seg.start + 4;
   return (
-    bytes[p] === 0x45 && bytes[p + 1] === 0x78 && bytes[p + 2] === 0x69 && bytes[p + 3] === 0x66
+    p + 6 <= seg.end && bytes[p] === 0x45 && bytes[p + 1] === 0x78 &&
+    bytes[p + 2] === 0x69 && bytes[p + 3] === 0x66 && !bytes[p + 4] && !bytes[p + 5]
   );
 }
 
 /** APP1 段里是不是 "http://ns.adobe.com/xap/1.0/\0" —— XMP。 */
 export function isXmpSegment(bytes, seg) {
   const p = seg.start + 4;
-  return (
-    bytes[p] === 0x68 && bytes[p + 1] === 0x74 && bytes[p + 2] === 0x74 && bytes[p + 3] === 0x70
-  );
+  const prefix = new TextDecoder().decode(bytes.subarray(p, Math.min(p + 44, seg.end)));
+  return prefix.startsWith("http://ns.adobe.com/xap/1.0/\0") ||
+    prefix.startsWith("http://ns.adobe.com/xmp/extension/\0");
 }
 
 /**
  * 读 TIFF 里的 IFD，把每个标签摊平成 { tag, name, level, ifd }。
- * 只读不写 —— 剥离是整个段一起删的，不需要重建 TIFF。
+ * 保存字段条目位置，供选择性重建时取回原始值。
  */
 export function readIfdEntries(bytes, tiffStart, tiffEnd) {
   const out = [];
@@ -245,10 +258,10 @@ function readOneIfd(view, start, end, little, label, out, seen, depth, tiffStart
     }
     const info = label === "GPS" ? GPS_TAGS[tag] : EXIF_TAGS[tag];
     out.push({
-      tag,
+      tag, entry: p, known: !!info,
       ifd: label,
       name: info?.name ?? (label === "GPS" ? `GPS 0x${tag.toString(16)}` : `0x${tag.toString(16)}`),
-      level: info?.level ?? "mid",
+      level: label === "GPS" ? "high" : info?.level ?? "mid",
     });
   }
 }
@@ -270,13 +283,9 @@ function inspectJpeg(bytes) {
   for (const seg of segs) {
     if (seg.marker === MARK.APP1) {
       if (isExifSegment(bytes, seg)) {
-        const entries = readIfdEntries(bytes, seg.start + 10, seg.end);
-        const gps = entries.filter((e) => e.ifd === "GPS");
-        const rest = entries.filter((e) => e.ifd !== "GPS");
-        for (const e of gps) items.push({ kind: "exif", seg, tag: e.tag, name: e.name, level: e.level, group: "GPS 坐标" });
-        for (const e of rest) items.push({ kind: "exif", seg, tag: e.tag, name: e.name, level: e.level, group: "相机与拍摄" });
+        addExifItems(items, bytes, seg.start + 10, seg.end, { seg });
       } else if (isXmpSegment(bytes, seg)) {
-        items.push({ kind: "xmp", seg, name: "XMP 元数据", level: "mid", group: "其他" });
+        items.push({ kind: "xmp", seg, name: "JPEG XMP 元数据", level: "high", group: "其他" });
       } else {
         items.push({ kind: "app1", seg, name: "APP1（非 EXIF）", level: "mid", group: "其他" });
       }
@@ -291,11 +300,27 @@ function inspectJpeg(bytes) {
   return buildResult("jpeg", items, segs);
 }
 
+function addExifItems(items, bytes, start, end, container) {
+  const entries = readIfdEntries(bytes, start, end);
+  if (!entries.length) {
+    items.push({ kind: "exif", ...container, name: "无法识别字段的 EXIF 段", level: "high", group: "其他" });
+  }
+  for (const e of entries) {
+    items.push({
+      kind: "exif", ...container, tag: e.tag, name: e.name, level: e.level,
+      group: e.ifd === "GPS" ? "GPS 坐标" : "相机与拍摄",
+    });
+  }
+}
+
 function inspectPng(bytes) {
   const chunks = pngChunks(bytes);
   const items = [];
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   for (const c of chunks) {
+    if (c.type === "eXIf") {
+      addExifItems(items, bytes, c.start + 8, c.end - 4, { chunk: c });
+      continue;
+    }
     const info = PNG_CHUNKS[c.type];
     if (!info) continue;
     let name = info.name;
@@ -305,11 +330,15 @@ function inspectPng(bytes) {
       const kw = pngKeyword(bytes, c);
       if (kw) name = `文本：${kw}`;
       // 关键词里出现这些词，一律升级
-      if (/gps|location|author|creator|copyright|owner|serial/i.test(kw)) level = "high";
+      if (sensitiveKeyword(kw)) level = "high";
     }
     items.push({ kind: "chunk", chunk: c, name, level, group: level === "low" ? "保图" : "其他" });
   }
   return buildResult("png", items, chunks);
+}
+
+function sensitiveKeyword(keyword) {
+  return /gps|location|author|creator|copyright|owner|serial|xmp|exif|latitude|longitude/i.test(keyword);
 }
 
 /** PNG 文本块的关键词（前 79 字节，0 结尾）。 */
@@ -354,8 +383,7 @@ function buildResult(format, items, segments) {
 /**
  * 按选项删。返回新字节数组，不动传入的。
  *
- * 原则：**只删整个段/块，永远不改剩下的字节。** 重新编码像素是另一个操作，
- * 这里一个像素都不碰 —— 所以剥完的图跟原图看起来完全一样（除了那些看不见的信息）。
+ * EXIF 只重建需要更改的目录，其他数据按原始区间复制，不重编码像素。
  */
 export function strip(bytes, opts) {
   const o = normalize(opts);
@@ -370,79 +398,84 @@ function shouldRemove(level, o) {
   return o.removeMid;
 }
 
-function stripJpeg(bytes, o) {
-  const segs = jpegSegments(bytes);
-  const kill = new Set();
-  const kinds = new Set();
-  for (const seg of segs) {
-    let level = "low";
-    let kind = null;
-    if (seg.marker === MARK.APP1) {
-      if (isExifSegment(bytes, seg)) {
-        // EXIF 整段删 —— 段内混着高低危标签，单独摘某个标签要重建 TIFF，
-        // 那比整段删风险大得多，而且重建后偏移容易错。
-        // 除非只删低危（不可能），所以这里看「有没有任何高/中危标签要删」。
-        const entries = readIfdEntriesSafe(bytes, seg);
-        level = entries.some((e) => shouldRemove(e.level, o)) ? "high" : "low";
-        kind = "exif";
-      } else {
-        level = "mid";
-        kind = isXmpSegment(bytes, seg) ? "xmp" : "app1";
-      }
-    } else if (seg.marker === MARK.APP13) {
-      level = o.removeApp13 ? "high" : "low";
-      kind = "app13";
-    } else if (seg.marker === MARK.COM) {
-      level = o.removeCom ? "high" : "low";
-      kind = "com";
-    } else {
-      continue; // APP2(ICC)、APP0(JFIF) 等一律不动
-    }
-    if (level === "low") continue;
-    if (kind === "app13" && !o.removeApp13) continue;
-    if (kind === "com" && !o.removeCom) continue;
-    for (let i = seg.start; i < seg.end; i++) kill.add(i);
-    kinds.add(kind);
-  }
-  if (!kill.size) return { bytes, removed: 0, removedBytes: 0, kinds: [] };
-  const out = new Uint8Array(bytes.length - kill.size);
-  let w = 0;
-  for (let i = 0; i < bytes.length; i++) if (!kill.has(i)) out[w++] = bytes[i];
-  const removedBytes = kill.size;
-  return { bytes: out, removed: kinds.size, removedBytes, kinds: [...kinds] };
+// 返回 undefined 表示原样保留，null 表示没有可保留字段，其他情况返回重建后的 TIFF。
+function filterExif(bytes, start, end, o) {
+  if (!o.removeMid && !o.removeHigh) return;
+  const entries = readIfdEntries(bytes, start, end);
+  if (!entries.length) return o.removeHigh ? null : undefined;
+  if (!entries.some(e => shouldRemove(e.level, o))) return;
+  // 未识别的字段可能含旧文件偏移或厂商私有数据，不能逐字复制到新目录。
+  return rebuildTiff(bytes, start, end, entries.filter(e => e.known && !shouldRemove(e.level, o)));
 }
 
-/** EXIF 段整段删，所以这里读失败也当「有高/中危」处理 —— 宁可多删。 */
-function readIfdEntriesSafe(bytes, seg) {
-  try {
-    const entries = readIfdEntries(bytes, seg.start + 10, seg.end);
-    return entries.length ? entries : [{ level: "mid" }];
-  } catch {
-    return [{ level: "mid" }];
+function applyEdits(bytes, edits) {
+  const kinds = [...new Set(edits.map(edit => edit.kind))];
+  if (!edits.length) return { bytes, removed: 0, removedBytes: 0, kinds };
+  const removedBytes = edits.reduce((sum, e) => sum + e.end - e.start - (e.replacement?.length ?? 0), 0);
+  const out = new Uint8Array(bytes.length - removedBytes);
+  let read = 0;
+  let write = 0;
+  for (const { start, end, replacement } of edits) {
+    out.set(bytes.subarray(read, start), write);
+    write += start - read;
+    if (replacement) {
+      out.set(replacement, write);
+      write += replacement.length;
+    }
+    read = end;
   }
+  out.set(bytes.subarray(read), write);
+  return { bytes: out, removed: kinds.length, removedBytes, kinds };
+}
+
+function stripJpeg(bytes, o) {
+  const edits = [];
+  for (const seg of jpegSegments(bytes)) {
+    if (seg.marker === MARK.APP1 && isExifSegment(bytes, seg)) {
+      const tiff = filterExif(bytes, seg.start + 10, seg.end, o);
+      if (tiff === undefined) continue;
+      let replacement = null;
+      if (tiff) {
+        replacement = new Uint8Array(10 + tiff.length);
+        replacement.set(bytes.subarray(seg.start, seg.start + 10));
+        new DataView(replacement.buffer).setUint16(2, tiff.length + 8);
+        replacement.set(tiff, 10);
+      }
+      edits.push({ ...seg, kind: "exif", replacement });
+    } else if (seg.marker === MARK.APP1) {
+      const xmp = isXmpSegment(bytes, seg);
+      if (xmp ? o.removeXmp : o.removeMid) edits.push({ ...seg, kind: xmp ? "xmp" : "app1" });
+    } else if (seg.marker === MARK.APP13 && o.removeApp13) edits.push({ ...seg, kind: "app13" });
+    else if (seg.marker === MARK.COM && o.removeCom) edits.push({ ...seg, kind: "com" });
+  }
+  return applyEdits(bytes, edits);
 }
 
 function stripPng(bytes, o) {
-  const chunks = pngChunks(bytes);
-  const kill = new Set();
-  const kinds = new Set();
-  for (const c of chunks) {
+  const edits = [];
+  for (const c of pngChunks(bytes)) {
+    if (c.type === "eXIf") {
+      const tiff = filterExif(bytes, c.start + 8, c.end - 4, o);
+      if (tiff === undefined) continue;
+      let replacement = null;
+      if (tiff) {
+        replacement = new Uint8Array(12 + tiff.length);
+        const view = new DataView(replacement.buffer);
+        view.setUint32(0, tiff.length);
+        replacement.set(bytes.subarray(c.start + 4, c.start + 8), 4);
+        replacement.set(tiff, 8);
+        view.setUint32(8 + tiff.length, crc32(replacement.subarray(4, -4)));
+      }
+      edits.push({ ...c, kind: c.type, replacement });
+      continue;
+    }
     const info = PNG_CHUNKS[c.type];
     if (!info) continue;
-    let level = info.level;
-    if (c.type === "tEXt" || c.type === "iTXt" || c.type === "zTXt") {
-      const kw = pngKeyword(bytes, c);
-      if (/gps|location|author|creator|copyright|owner|serial/i.test(kw)) level = "high";
-    }
-    if (!shouldRemove(level, o)) continue;
-    for (let i = c.start; i < c.end; i++) kill.add(i);
-    kinds.add(c.type);
+    const text = ["tEXt", "iTXt", "zTXt"].includes(c.type);
+    const level = text && sensitiveKeyword(pngKeyword(bytes, c)) ? "high" : info.level;
+    if (shouldRemove(level, o)) edits.push({ ...c, kind: c.type });
   }
-  if (!kill.size) return { bytes, removed: 0, removedBytes: 0, kinds: [] };
-  const out = new Uint8Array(bytes.length - kill.size);
-  let w = 0;
-  for (let i = 0; i < bytes.length; i++) if (!kill.has(i)) out[w++] = bytes[i];
-  return { bytes: out, removed: kinds.size, removedBytes: kill.size, kinds: [...kinds] };
+  return applyEdits(bytes, edits);
 }
 
 /** 走一遍 PNG 块，返回 [{ type, start, end, len }]，到 IEND 停。 */
@@ -465,7 +498,8 @@ export function pngChunks(bytes) {
 
 /** 帮面板写一句结论。 */
 export function verdict(result) {
-  if (!result || result.total === 0) return "这张图很干净，看不出什么能定位到你。";
+  if (!result || result.format === "unknown") return "此格式未检查，仅支持 JPEG 和 PNG。";
+  if (result.total === 0) return "未发现工具能识别的元数据。";
   const high = result.groups.find((g) => g.level === "high");
   const mid = result.groups.find((g) => g.level === "mid");
   const bits = [];
@@ -474,12 +508,13 @@ export function verdict(result) {
     bits.push(gps ? `${high.items.length} 项高危，含位置信息` : `${high.items.length} 项高危`);
   }
   if (mid) bits.push(`${mid.items.length} 项一般信息`);
-  return `这张图带 ${bits.join("、")}。`;
+  return bits.length ? `检测到 ${bits.join("、")}。` : "仅发现用于显示图片的字段。";
 }
 
 /** 人类可读的字节数差。 */
 export function describeStrip(res) {
-  if (!res || !res.removedBytes) return "没删东西";
+  if (!res || (!res.removedBytes && !res.removed)) return "没删东西";
+  if (res.removedBytes <= 0) return "已重建 EXIF 字段";
   return `删掉 ${res.removedBytes} B（${res.kinds.join("、")}）`;
 }
 

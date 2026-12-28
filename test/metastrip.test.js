@@ -9,7 +9,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { buildApp1 } from "../src/core/metawrite.js";
+import { buildApp1, crc32 } from "../src/core/metawrite.js";
+import { inspectImage } from "../src/core/exif.js";
 import {
   DEFAULT,
   EXIF_TAGS,
@@ -315,6 +316,50 @@ test("pngChunks 到 IEND 停", () => {
 
 /* ---------------- 剥离 ---------------- */
 
+function mixedExif() {
+  const app1 = app1Of({ desc: "X", artist: "private author", software: "editor 123" });
+  const view = new DataView(app1.buffer, app1.byteOffset);
+  const first = 10 + 8 + 2;
+  view.setUint16(first, 0x0112, true);
+  view.setUint16(first + 2, 3, true);
+  view.setUint32(first + 4, 1, true);
+  view.setUint32(first + 8, 6, true);
+  return app1;
+}
+
+test("同段含作者、朝向和软件时，按选项精确保留并清掉未引用的原字符串", () => {
+  const jpeg = makeJpeg([mixedExif()]);
+  const result = strip(jpeg, DEFAULT);
+  assert.equal(inspectImage(result.bytes).orientation, 6);
+  assert.deepEqual(inspectImage(result.bytes).fields.map(f => f.tag), [0x0112, 0x0131]);
+  assert.ok(!new TextDecoder().decode(result.bytes).includes("private author"));
+  assert.equal(inspectImage(result.bytes).fields[1].value, "editor 123");
+  const onlyMid = strip(jpeg, { removeHigh: false, removeMid: true });
+  assert.deepEqual(inspectImage(onlyMid.bytes).fields.map(f => f.tag), [0x0112, 0x013b]);
+  const all = strip(jpeg, { removeMid: true });
+  assert.equal(inspectImage(all.bytes).orientation, 6);
+  assert.equal(inspectImage(all.bytes).fields.length, 1);
+  assert.equal(strip(all.bytes, { removeMid: true }).removed, 0);
+});
+
+test("PNG 的 eXIf 重建后保留方向、重新计算长度和 CRC", () => {
+  const png = makePng([pngChunk("eXIf", mixedExif().subarray(10))]);
+  const { bytes } = strip(png, { removeMid: true });
+  const c = pngChunks(bytes).find(row => row.type === "eXIf");
+  assert.deepEqual(readIfdEntries(bytes, c.start + 8, c.end - 4).map(e => e.tag), [0x0112]);
+  assert.equal(new DataView(bytes.buffer).getUint32(c.end - 4), crc32(bytes.subarray(c.start + 4, c.end - 4)));
+});
+
+test("JPEG XMP、普通 APP1 和注释的保留互不干扰", () => {
+  const xmp = comSegment("http://ns.adobe.com/xap/1.0/\0test");
+  const other = comSegment("other");
+  xmp[1] = other[1] = MARK.APP1;
+  const jpeg = makeJpeg([xmp, other, comSegment("comment")]);
+  assert.deepEqual(strip(jpeg, { removeXmp: false }).bytes, makeJpeg([xmp, other]));
+  assert.deepEqual(strip(jpeg, { removeXmp: true }).bytes, makeJpeg([other]));
+  assert.deepEqual(strip(jpeg, { removeMid: true, removeXmp: false }).bytes, makeJpeg([xmp]));
+});
+
 test("strip：删掉 EXIF 后，扫描结果归零", () => {
   const jpg = makeJpeg([app1Of({ artist: "张三", software: "X" })]);
   assert.ok(inspect(jpg).total > 0);
@@ -327,8 +372,7 @@ test("strip：只删高危时，一般信息还在", () => {
   const onlyMid = inspect(jpg).groups.find((g) => g.level === "mid");
   assert.ok(onlyMid, "先要有一般信息");
   const res = strip(jpg, { removeHigh: true, removeMid: false, removeCom: false, removeApp13: false });
-  // EXIF 段整段删（段内无法只摘一个标签），所以这里一般信息也会跟着没了 ——
-  // 这是有意的：重建 TIFF 比整段删风险大得多。断言的是「不报错、图还有效」。
+  assert.deepEqual(res.bytes, jpg);
   assert.equal(isJpeg(res.bytes), true, "剥完还得是合法 JPEG");
 });
 
@@ -412,9 +456,11 @@ test("strip：没有任何元数据的 JPEG 不报错", () => {
 
 /* ---------------- 文案 ---------------- */
 
-test("verdict：干净的时候说干净", () => {
-  assert.match(verdict(inspect(makeJpeg([]))), /干净/);
-  assert.match(verdict(null), /干净/);
+test("verdict：区分未发现、未检查和只有显示字段", () => {
+  assert.match(verdict(inspect(makeJpeg([]))), /未发现/);
+  assert.match(verdict(null), /未检查/);
+  assert.match(verdict(inspect(new Uint8Array(4))), /未检查/);
+  assert.match(verdict(inspect(makePng([pngChunk("sRGB", Uint8Array.of(0))]))), /显示/);
 });
 
 test("verdict：有作者时提到高危", () => {

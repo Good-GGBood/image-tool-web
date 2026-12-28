@@ -83,6 +83,17 @@ try {
   await tool("compress");
   await side.getByText("2025-05-01 10:00:00", { exact: true }).waitFor();
   assert.equal(await page.evaluate(() => window.fullReads), 0, "元数据读取应使用文件片段");
+  await tool("metastrip");
+  await side.getByText("拍摄时区", { exact: true }).waitFor();
+  await act("全留");
+  const save = side.getByText("下载处理后的原图", { exact: true });
+  assert.ok(await save.isDisabled());
+  await act("全删");
+  const next = page.waitForEvent("download");
+  await save.click();
+  const stripped = await next;
+  assert.deepEqual(await readFile(await stripped.path()), jpeg, "EXIF 和注释应移除，原始 JPEG 其余字节不变");
+  await stripped.delete();
   assert.deepEqual(errors, []);
   console.log("JPEG 跨时区重排、切图、分段读取和无重编码移除 EXIF 通过，其他字节完全一致");
 } finally {

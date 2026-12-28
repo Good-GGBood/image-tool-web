@@ -52,7 +52,7 @@ function toggleRow(label, value, onChange) {
 export function metaStripPanel(ws) {
   return {
     title: "隐私体检",
-    desc: "发图之前先看看它带了什么 —— 相机原图里的 GPS、机身序列号、作者都会跟着走。这里按危险程度分好类，只删你勾的那些。",
+    desc: "检查 JPEG、PNG 原文件中可识别的元数据。保留原始像素，不包含画布上的打码和其他编辑。",
     build() {
       const opts = { ...DEFAULT };
       const stats = el("div.stats");
@@ -68,6 +68,10 @@ export function metaStripPanel(ws) {
         opts.removeMid = v;
         draw();
       });
+      const xmpRow = toggleRow("JPEG XMP（可能包含定位）", opts.removeXmp, v => {
+        opts.removeXmp = v;
+        draw();
+      });
       const comRow = toggleRow("删 JPEG 注释段", opts.removeCom, (v) => {
         opts.removeCom = v;
         draw();
@@ -78,27 +82,18 @@ export function metaStripPanel(ws) {
       });
 
       // 缓存原始字节 —— 每拖一下滑杆都重读文件太浪费，一张 8MB 的图读一次要几十毫秒
-      let cache = { key: null, bytes: null, info: null };
-
-      function keyOf() {
-        const d = ws.doc;
-        return d ? `${d.file?.name ?? ""}|${d.file?.size ?? 0}|${ws.active}` : null;
-      }
-
-      async function loadBytes() {
-        const doc = ws.doc;
-        if (!doc) return null;
-        const key = keyOf();
-        if (cache.key === key) return cache;
-        const file = doc.file;
-        if (!file || typeof file.arrayBuffer !== "function") return null;
-        try {
-          const bytes = new Uint8Array(await file.arrayBuffer());
-          cache = { key, bytes, info: inspect(bytes) };
-          return cache;
-        } catch {
-          return null;
+      let cache = null;
+      let disposed = false;
+      let revision = 0;
+      function loadBytes(doc) {
+        if (cache?.doc !== doc) {
+          const pending = doc.file.arrayBuffer().then(buffer => {
+            const bytes = new Uint8Array(buffer);
+            return { bytes, info: inspect(bytes) };
+          }).catch(() => null);
+          cache = { doc, pending };
         }
+        return cache.pending;
       }
 
       function rowFor(item, level) {
@@ -111,6 +106,8 @@ export function metaStripPanel(ws) {
       }
 
       async function draw() {
+        const token = ++revision;
+        exportBtn.disabled = true;
         if (!ws.doc) {
           stats.replaceChildren(statRow("提示", "先选一张图片"));
           listBox.replaceChildren();
@@ -119,9 +116,9 @@ export function metaStripPanel(ws) {
           return;
         }
         verdictEl.textContent = "正在读文件…";
-        const got = await loadBytes();
-        // 读的时候用户可能已经切图了
-        if (got && keyOf() !== got.key) return;
+        const doc = ws.doc;
+        const got = await loadBytes(doc);
+        if (disposed || token !== revision || ws.doc !== doc) return;
         if (!got) {
           verdictEl.textContent = "这个文件读不出字节，没法体检。";
           stats.replaceChildren(statRow("提示", "读不到原始文件"));
@@ -136,12 +133,13 @@ export function metaStripPanel(ws) {
           statRow("文件", ws.doc.file?.name ?? "?"),
           statRow("大小", formatBytes(bytes.length)),
           statRow("格式", info.format === "jpeg" ? "JPEG" : info.format === "png" ? "PNG" : "不认识"),
-          statRow("可删项", `${info.total} 项`),
+          statRow("识别项", `${info.total} 项`),
         );
 
         listBox.replaceChildren();
         if (!info.total) {
-          listBox.append(el("div.hint", { text: "没发现任何元数据 —— 这张图本来就是干净的。" }));
+          afterBox.replaceChildren();
+          return;
         } else {
           for (const g of info.groups) {
             listBox.append(
@@ -161,7 +159,14 @@ export function metaStripPanel(ws) {
         if (isIdentity(opts)) {
           afterBox.replaceChildren(statRow("结果", "全勾了「留」，导出就是原样"));
         } else {
-          const res = strip(bytes, opts);
+          let res;
+          try {
+            res = strip(bytes, opts);
+          } catch (err) {
+            afterBox.replaceChildren(hint(err.message));
+            return;
+          }
+          exportBtn.disabled = !res.removed;
           const after = inspect(res.bytes);
           afterBox.replaceChildren(
             statRow("将删掉", describeStrip(res)),
@@ -171,41 +176,49 @@ export function metaStripPanel(ws) {
         }
       }
 
-      const exportBtn = primaryBtn("导出干净版", async () => {
-        if (!ws.doc) { ws.toast("先选一张图片"); return; }
-        const got = await loadBytes();
-        if (!got) { ws.toast("读不到原始文件"); return; }
-        if (isIdentity(opts)) { ws.toast("全勾了「留」，没什么可删的"); return; }
-        const res = strip(got.bytes, opts);
-        if (!res.removedBytes) { ws.toast("这张图没东西可删"); return; }
-        const isPng = got.info.format === "png";
-        const base = (ws.doc.file?.name ?? "image").replace(/\.[^.]+$/, "");
-        download(
-          new Blob([res.bytes], { type: isPng ? "image/png" : "image/jpeg" }),
-          `${base}-clean.${isPng ? "png" : "jpg"}`,
-        );
-        ws.status.done(`已导出，删掉 ${formatBytes(res.removedBytes)}`);
+      const exportBtn = primaryBtn("下载处理后的原图", async () => {
+        const doc = ws.doc;
+        if (!doc || exportBtn.disabled) return;
+        const token = revision;
+        const got = await loadBytes(doc);
+        if (!got || disposed || token !== revision || doc !== ws.doc) return;
+        try {
+          const res = strip(got.bytes, opts);
+          if (!res.removed) return;
+          const isPng = got.info.format === "png";
+          const base = (doc.file?.name ?? "image").replace(/\.[^.]+$/, "");
+          download(
+            new Blob([res.bytes], { type: isPng ? "image/png" : "image/jpeg" }),
+            `${base}-clean.${isPng ? "png" : "jpg"}`,
+          );
+          ws.toast("已导出，" + describeStrip(res), { type: "ok" });
+        } catch (err) {
+          ws.toast(err.message, { type: "error" });
+        }
       });
+      exportBtn.dataset.ownState = "1";
 
       const resetBtn = ghostBtn("全留", () => {
-        Object.assign(opts, { removeHigh: false, removeMid: false, removeCom: false, removeApp13: false });
+        Object.assign(opts, { removeHigh: false, removeMid: false, removeXmp: false, removeCom: false, removeApp13: false });
         highRow.set(false);
         midRow.set(false);
+        xmpRow.set(false);
         comRow.set(false);
         app13Row.set(false);
         draw();
       });
       const allBtn = ghostBtn("全删", () => {
-        Object.assign(opts, { removeHigh: true, removeMid: true, removeCom: true, removeApp13: true });
+        Object.assign(opts, { removeHigh: true, removeMid: true, removeXmp: true, removeCom: true, removeApp13: true });
         highRow.set(true);
         midRow.set(true);
+        xmpRow.set(true);
         comRow.set(true);
         app13Row.set(true);
         draw();
       });
 
       function refresh() {
-        cache = { key: null, bytes: null, info: null };
+        cache = null;
         draw();
       }
       const offSelect = ws.on("select", refresh);
@@ -220,14 +233,17 @@ export function metaStripPanel(ws) {
             "删哪些",
             highRow,
             midRow,
+            xmpRow,
             comRow,
             app13Row,
-            hint("「保图」那一档永远不会删 —— 朝向没了图会躺倒，色彩空间没了颜色会偏。"),
+            hint("重建 EXIF 时保留可识别的方向和分辨率。缩略图、厂商私有字段和无法识别的字段可能一并移除。未检查的元数据仍可能含个人信息。"),
           ),
           group("预览", afterBox),
           group("导出", exportBtn, resetBtn, allBtn),
         ],
         dispose() {
+          disposed = true;
+          cache = null;
           offSelect();
           offLoad();
           offDocs();
