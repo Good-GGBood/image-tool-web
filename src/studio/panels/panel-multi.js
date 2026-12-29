@@ -15,7 +15,7 @@ import { HARD_MAX_PIXELS } from "../../core/decode.js";
 import { paintStitch, releaseStitchInputs, stitchInputs } from "../stitch-source.js";
 import { exportJob } from "../export-job.js";
 import { batchExport, exportDocument } from "../batch-export.js";
-import { pageRange } from "../../core/page-range.js";
+import { pagePicker } from "../page-picker.js";
 import { maskCount } from "../batch-source.js";
 import {
   field, group, chips, seg, slider, formatSeg, statRow, hint, targetSizeControl,
@@ -486,12 +486,7 @@ export function topdfPanel(ws) {
       const info = el("div.stats");
 
       const source = sourcePicker(ws, opts, () => job.cancel());
-      const range = el("input", {
-        type: "text", maxlength: 256, placeholder: "留空导出全部，例如 1,3-5",
-        "aria-describedby": "pdf-page-note",
-        oninput() { job.cancel(); refresh(); },
-      });
-      const pageNote = el("div.hint#pdf-page-note", { role: "status" });
+      const range = pagePicker("按列表从 1 开始计数。", () => { job.cancel(); refresh(); });
       let order = [];
       const sizeChips = chips(SIZES.map((s) => [s.key, s.label]), "auto", (key) => {
         opts.size = key;
@@ -518,19 +513,7 @@ export function topdfPanel(ws) {
       function refresh() {
         source.sync();
         const count = ws.docs.length;
-        let error = "";
-        try {
-          order = pageRange(range.value, count);
-        } catch (err) {
-          order = [];
-          error = err.message;
-        }
-        range.setCustomValidity(error);
-        range.setAttribute("aria-invalid", String(Boolean(error)));
-        pageNote.classList.toggle("is-bad", Boolean(error));
-        pageNote.textContent = error || (range.value.trim()
-          ? "导出顺序 " + order.slice(0, 10).map(i => i + 1).join(" → ") + (order.length > 10 ? " …" : "")
-          : "按列表从 1 开始计数。可倒序，如 5-3,1。重复页只取第一次。");
+        order = range.read(count);
         info.replaceChildren(
           statRow("页数", `${order.length} 页 / 共 ${count} 张`),
           statRow("纸张", SIZES.find(s => s.key === opts.size)?.label ?? "跟随图片"),
@@ -540,7 +523,7 @@ export function topdfPanel(ws) {
 
       const job = exportJob(ws, {
         title: "合成 PDF 并下载",
-        valid: () => range.reportValidity() && order.length > 0,
+        valid: () => range.valid() && order.length > 0,
         async execute({ docs, signal, update }) {
           const { size, margin, orientation, quality, edited } = opts;
           const selected = order.map(index => docs[index]);
@@ -567,7 +550,7 @@ export function topdfPanel(ws) {
         keepOnDocChange: true,
         nodes: [
           source.node,
-          group("页面", field("导出页码", range), pageNote),
+          group("页面", range.node),
           group("纸张", sizeChips, directionField, marginField),
           group("质量", field("JPEG 质量", q.input, q.out)),
           group("页数", info, hint("选中的图片按指定质量转为 JPEG，透明处铺白底。PDF 直接嵌入这些 JPEG。"),

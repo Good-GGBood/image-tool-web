@@ -10,6 +10,8 @@
 // 它比别的多图工具多一件事：**写字**。所以它有字号、有编号、有多页。
 
 import { createPdfBlob } from "../../core/pdf.js";
+import { createZip } from "../../core/zip.js";
+import { pagePicker } from "../page-picker.js";
 import { encodeCanvas, makeCanvas, ctx2d } from "../../core/encode.js";
 import {
   DEFAULT,
@@ -42,7 +44,7 @@ export function contactSheetPanel(ws) {
     desc: "把列表中所有图缩成小格排在一张纸上，每格下面标编号和文件名 —— 拍完一批先出一张，拿笔在上面圈。",
     build() {
       const opts = { ...DEFAULT };
-      const out = { format: "png", quality: 0.9 };
+      const out = { format: "png", quality: 0.9, zip: false };
       const info = el("div.stats");
       const preview = el("div.hint");
       const sheets = el("div.stats");
@@ -144,6 +146,25 @@ export function contactSheetPanel(ws) {
       });
 
       const fmtHolder = el("div");
+      let pageCountNow = 0;
+      let order = [];
+      const range = pagePicker("按联系表的纸张页码计数。", () => { job.cancel(); syncPages(); });
+      const scope = chips([[false, "仅当前页"], [true, "按页打包 ZIP"]], false, zip => {
+        job.cancel();
+        out.zip = zip;
+        syncPages();
+      });
+      scope.setAttribute("aria-label", "图片导出范围");
+      function syncPages() {
+        const pdf = out.format === "pdf";
+        scope.hidden = pdf || pageCountNow < 2;
+        const pick = pageCountNow > 1 && (pdf || out.zip);
+        range.node.hidden = !pick;
+        order = pick ? range.read(pageCountNow) : [page];
+        preview.textContent = pageCountNow > 1
+          ? `当前预览第 ${page + 1} / ${pageCountNow} 页。` + (pick ? `已选 ${order.length} 页。` : "仅导出当前页。")
+          : "";
+      }
       const q = slider({
         min: 40,
         max: 95,
@@ -156,8 +177,10 @@ export function contactSheetPanel(ws) {
       const qualityField = field("质量", q.input, q.out);
       fmtHolder.append(
         formatSeg(["png", "jpeg", "pdf"], out.format, (f) => {
+          job.cancel();
           out.format = f;
           qualityField.hidden = f === "png";
+          syncPages();
         }),
       );
       qualityField.hidden = true;
@@ -173,6 +196,8 @@ export function contactSheetPanel(ws) {
         const plan = layout();
         const per = plan.perPage;
         page = Math.max(0, Math.min(page, plan.pageCount - 1));
+        pageCountNow = plan.pageCount;
+        syncPages();
         prev.hidden = next.hidden = plan.pageCount < 2;
         prev.disabled = page === 0;
         next.disabled = page >= plan.pageCount - 1;
@@ -205,9 +230,6 @@ export function contactSheetPanel(ws) {
         if (cell.printFontSize && cell.printFontSize < opts.fontSize) {
           sheets.append(hint("已按文字区域缩小字号。可调高「字高预留」。"));
         }
-        preview.textContent = plan.pageCount > 1
-          ? "第 " + (page + 1) + " / " + plan.pageCount + " 页。图片导出当前页，PDF 包含全部页面。"
-          : "";
 
         ws.drawCustom = () => {
           const cells = plan.pages[page];
@@ -242,11 +264,13 @@ export function contactSheetPanel(ws) {
       /** 真正按导出尺寸画一页（预览是缩过的，导出必须原尺寸）。 */
       const job = exportJob(ws, {
         title: "导出联系表",
+        valid: () => range.node.hidden || (range.valid() && order.length > 0),
         async execute({ docs, signal, update }) {
           const plan = layout();
           if (!plan.pageCount) throw new Error("这张表是空的");
           const settings = { ...opts };
-          const { format, quality } = out;
+          const { format, quality, zip } = out;
+          const selected = order.slice();
           const base = (stripExt(baseName(docs[0].file.name)) || "sheet") + "-sheet";
           const w = mmToPx(plan.sheet.w, settings.dpi);
           const h = mmToPx(plan.sheet.h, settings.dpi);
@@ -255,18 +279,27 @@ export function contactSheetPanel(ws) {
           const ctx = ctx2d(canvas);
           const paint = { images, drawImage: (cx, src, x, y, ww, hh) => cx.drawImage(src, x, y, ww, hh) };
           try {
-            if (format === "pdf") {
+            if (format === "pdf" || (zip && plan.pageCount > 1)) {
+              const pdf = format === "pdf";
               const pages = [];
-              for (const [i, cells] of plan.pages.entries()) {
+              const digits = Math.max(3, String(plan.pageCount).length);
+              const serial = n => String(n + 1).padStart(digits, "0");
+              for (const [i, index] of selected.entries()) {
                 signal.throwIfAborted();
-                update("正在生成第 " + (i + 1) + " / " + plan.pageCount + " 页…");
-                paintSheet(ctx, cells, plan, settings, paint);
-                const jpeg = await encodeCanvas(canvas, { format: "jpeg", quality, background: settings.bg });
-                pages.push({ jpeg, width: w, height: h });
+                update(`正在生成 ${i + 1} / ${selected.length}，原第 ${index + 1} 页…`);
+                paintSheet(ctx, plan.pages[index], plan, settings, paint);
+                const blob = await encodeCanvas(canvas, { format: pdf ? "jpeg" : format, quality, background: settings.bg });
+                signal.throwIfAborted();
+                if (pdf) pages.push({ jpeg: blob, width: w, height: h });
+                else {
+                  const ext = format === "jpeg" ? "jpg" : "png";
+                  pages.push({ name: `${base}-${serial(i)}-p${serial(index)}.${ext}`, blob });
+                }
               }
-              signal.throwIfAborted();
-              const blob = createPdfBlob(pages, { sheet: plan.sheet, title: base });
-              return { blob, name: base + ".pdf", note: "已导出 " + plan.pageCount + " 页，共 " + formatBytes(blob.size) };
+              if (!pdf) update("正在打包…", "取消打包");
+              const blob = pdf ? createPdfBlob(pages, { sheet: plan.sheet, title: base }) : await createZip(pages, { signal });
+              const note = "已导出 " + selected.length + " 页，共 " + formatBytes(blob.size);
+              return { blob, name: base + (pdf ? ".pdf" : ".zip"), note };
             }
             const index = page;
             paintSheet(ctx, plan.pages[index], plan, settings, paint);
@@ -288,9 +321,11 @@ export function contactSheetPanel(ws) {
       };
       const offDocs = ws.on("docs", onDocs);
       const offLoad = ws.on("load", onDocs);
+      const offSelect = ws.on("select", onDocs);
       draw();
 
       return {
+        keepOnDocChange: true,
         nodes: [
           group("版面", paperBox, field("栏数", cols.input, cols.out), field("页边距", margin.input, margin.out), field("格间距", gutter.input, gutter.out), orderBox, autoBtn),
           group(
@@ -302,12 +337,13 @@ export function contactSheetPanel(ws) {
           ),
           group("外观", field("分辨率", dpi.input, dpi.out), frameBtn, sheets),
           group("概况", info, preview, prev, next),
-          group("导出", fmtHolder, qualityField, job.progress, job.button),
+          group("导出", fmtHolder, scope, range.node, qualityField, job.progress, job.button),
         ],
         dispose() {
           job.dispose();
           offDocs();
           offLoad();
+          offSelect();
           ws.drawCustom = null;
           ws.render();
         },
