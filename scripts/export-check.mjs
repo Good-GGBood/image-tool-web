@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { zipEntries } from "./zip-entries.mjs";
 import { launchBrowser, studioUrl } from "./browser.mjs";
+import { checkImageDiff } from "./check-image-diff.mjs";
 
 const browser = await launchBrowser();
 const page = await browser.newPage({ serviceWorkers: "block" });
@@ -359,6 +360,7 @@ try {
   assert.deepEqual(await pngPixel(sharedRotation, 0, true), [0, 0, 0, 255]);
   assert.notDeepEqual(await pngPixel(sharedRotation, 1, true), [0, 0, 0, 255]);
   console.log("套用到全部按指定顺序导出，各图打码、裁剪、反相、旋转、原图警告和切换来源均通过");
+  await checkImageDiff(page, tool);
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();

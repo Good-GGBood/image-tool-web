@@ -8,7 +8,11 @@
 
 import { el } from "../../ui/dom.js";
 import { baseName, formatBytes, stripExt } from "../../core/format.js";
-import { makeCanvas, ctx2d, encodeCanvas } from "../../core/encode.js";
+import { makeCanvas, ctx2d, encodeOutput, EXT } from "../../core/encode.js";
+import { renderToCanvas } from "../../core/pipeline.js";
+import { outputSize } from "../../core/transform.js";
+import { batchSource } from "../batch-source.js";
+import { exportJob } from "../export-job.js";
 import { releaseSource } from "../../core/decode.js";
 import { createImagePicker } from "../../core/image-import.js";
 import {
@@ -18,11 +22,10 @@ import {
   MAX_GAIN,
   MIN_THRESHOLD,
   MAX_THRESHOLD,
-  normalize,
   compareFrames,
 } from "../../core/imgdiff.js";
-import { currentCanvas, download } from "../workspace.js";
-import { field, group, chips, slider, formatSeg, primaryBtn, ghostBtn, statRow, hint } from "../controls.js";
+import { currentCanvas, effectOptsOf } from "../workspace.js";
+import { field, group, chips, slider, formatSeg, ghostBtn, statRow, hint } from "../controls.js";
 
 const FORMATS = ["png", "jpeg", "webp"];
 const SAMPLE = 236;
@@ -76,25 +79,64 @@ function paintEdited(ctx, w, h) {
 
 function pixelsOf(src, sw, sh, w, h) {
   const c = makeCanvas(w, h);
-  const c2 = ctx2d(c);
-  // 铺满而不是拉伸：两张比例不一样时拉伸会把「换了个镜头」判成「整幅都变了」。
-  c2.fillStyle = "#000000";
-  c2.fillRect(0, 0, w, h);
-  const k = Math.max(w / sw, h / sh);
-  c2.drawImage(src, (w - sw * k) / 2, (h - sh * k) / 2, sw * k, sh * k);
-  return c2.getImageData(0, 0, w, h).data;
+  try {
+    // 保留透明底。给参考图单独铺黑会让两张相同的半透明 PNG 也出现差异。
+    const ctx = ctx2d(c);
+    ctx.imageSmoothingQuality = "high";
+    const k = Math.max(w / sw, h / sh);
+    ctx.drawImage(src, (w - sw * k) / 2, (h - sh * k) / 2, sw * k, sh * k);
+    return ctx.getImageData(0, 0, w, h).data;
+  } finally {
+    c.width = c.height = 0;
+  }
+}
+
+function referencePixels(ws, other, w, h, edge) {
+  if (!other.doc) return pixelsOf(other.source, other.width, other.height, w, h);
+  const { doc } = other;
+  if (!ws.docs.includes(doc) || doc === ws.doc) throw new Error("请重新选择对照图片");
+  const { state, edits } = batchSource(ws, doc, edge);
+  if (!edits) return pixelsOf(doc.source, doc.width, doc.height, w, h);
+  const { canvas } = renderToCanvas(doc.source, state, effectOptsOf(edits, { state }));
+  try {
+    if (canvas.width === w && canvas.height === h) return ctx2d(canvas).getImageData(0, 0, w, h).data;
+    return pixelsOf(canvas, canvas.width, canvas.height, w, h);
+  } finally {
+    canvas.width = canvas.height = 0;
+  }
+}
+
+function readPair(ws, other, edge = 0) {
+  const canvas = currentCanvas(ws, edge);
+  const { width: w, height: h } = canvas;
+  let a;
+  try {
+    a = ctx2d(canvas).getImageData(0, 0, w, h).data;
+  } finally {
+    canvas.width = canvas.height = 0;
+  }
+  return { a, b: other && referencePixels(ws, other, w, h, edge), w, h };
 }
 
 export function imgdiffPanel(ws) {
   const state = { ...DEFAULT };
-  let other = null; // { source, width, height, name, owns }
+  let other = null; // 列表图片只借用 doc，单独选择的外部文件由面板负责释放。
+  let reading = false;
+  let pair = null;
+  let disposed = false;
   let fmt = "png";
   let quality = 92;
-  let last = { changed: 0, ratio: 0, peak: 0, box: null, shift: null, total: 0 };
+  let last = null;
 
   const picker = createImagePicker();
   const pick = el("input", { type: "file", accept: "image/*", hidden: true });
-  const pickBtn = ghostBtn("选另一张来比", () => pick.click());
+  const pickBtn = ghostBtn("选择本地对照图", () => pick.click());
+  const choose = el("select", { onchange() {
+    if (choose.value === "") return replace(null);
+    const doc = ws.docs[Number(choose.value)];
+    if (doc && doc !== ws.doc) replace({ doc, name: doc.file.name });
+  } });
+  const chooseField = field("从列表选择对照图", choose);
   const list = el("div", { class: "hint" });
   const preview = el("canvas", { class: "mf-pic", width: SAMPLE, height: SAMPLE_H });
   const stats = el("div", { class: "stats" });
@@ -133,23 +175,47 @@ export function imgdiffPanel(ws) {
   const qualitySlider = slider({
     min: 30, max: 95, step: 1, value: 92,
     format: (v) => `${v}%`,
-    onInput: (v) => { quality = v; },
+    onInput: (v) => { quality = v; job.cancel(); },
   });
   const qualityField = field("质量", qualitySlider.input, qualitySlider.out);
   const fmtSeg = formatSeg(FORMATS, fmt, (f) => {
+    job.cancel();
     fmt = f;
     qualityField.hidden = f === "png";
   });
   qualityField.hidden = fmt === "png";
 
-  const saveBtn = primaryBtn("导出差异图", save);
-  const clearBtn = ghostBtn("清掉第二张", () => {
-    picker.cancel();
-    if (other && other.owns) releaseSource(other.source);
-    other = null;
-    syncList();
-    paint();
+  const job = exportJob(ws, {
+    title: "导出差异图",
+    enabled: () => !!ws.doc && !!other && !!pair?.b && !reading,
+    async execute({ signal, update }) {
+      const format = fmt;
+      const stem = stripExt(baseName(ws.doc.file?.name || "image")) || "image";
+      update("正在按输出尺寸逐像素比较…");
+      const { a, b, w, h } = readPair(ws, other);
+      const result = compareFrames(a, b, w, h, state);
+      const out = makeCanvas(w, h);
+      try {
+        ctx2d(out).putImageData(new ImageData(result.data, w, h), 0, 0);
+        const { blob } = await encodeOutput(out, { format, quality: quality / 100, signal });
+        return {
+          blob, name: stem + "-diff." + EXT[format],
+          note: `成品 ${w} × ${h}，改动 ${result.changed} / ${result.total} 个像素（${(result.ratio * 100).toFixed(2)}%），${formatBytes(blob.size)}`,
+        };
+      } finally {
+        out.width = out.height = 0;
+      }
+    },
   });
+  const clearBtn = ghostBtn("清掉第二张", () => replace(null));
+
+  function replace(next) {
+    picker.cancel();
+    reading = false;
+    if (other?.source) releaseSource(other.source);
+    other = next;
+    onImage();
+  }
 
   function syncNote() {
     const parts = [
@@ -159,7 +225,9 @@ export function imgdiffPanel(ws) {
     ];
     if (state.threshold === 0) parts.push("门槛是 0，连传感器噪点都会算成改动。");
     if (state.gain >= 300) parts.push("增益拉得很高，最弱的一点差异也会被染成满色。");
-    if (state.mode === "mask") parts.push("改动区域只回答「变没变」，强度滑杆在这一档只有开和关。");
+    strength.input.disabled = state.mode === "mask";
+    gain.input.disabled = state.mode === "mask";
+    if (state.mode === "mask") parts.push("改动区域按门槛显示黑白图，增益和混合强度不参与计算。");
     if (state.mode === "opacity") parts.push("原图叠红：没改动的地方就是原图本身，方便对位置。");
     note.textContent = parts.join(" ");
   }
@@ -187,131 +255,103 @@ export function imgdiffPanel(ws) {
     ctx.restore();
     ctx.fillStyle = "rgba(255,255,255,0.85)";
     ctx.fillRect(half - 1, 0, 2, SAMPLE_H);
+    clean.width = clean.height = edited.width = edited.height = 0;
     sync();
   }
 
   function paint() {
+    job.cancel();
     syncNote();
-    if (!ws.doc) {
-      paintDemo();
-      return;
+    if (!ws.doc) return paintDemo();
+    try {
+      pair ??= readPair(ws, other, SAMPLE);
+      const { a, b, w, h } = pair;
+      preview.width = w;
+      preview.height = h;
+      last = b ? compareFrames(a, b, w, h, state) : null;
+      ctx2d(preview).putImageData(new ImageData(last?.data ?? a, w, h), 0, 0);
+    } catch (err) {
+      pair = last = null;
+      preview.width = preview.height = 0;
+      ws.toast("无法比较图片。" + err.message, { type: "error" });
     }
-    const src = currentCanvas(ws, SAMPLE);
-    const w = src.width;
-    const h = src.height;
-    const ctx = ctx2d(preview);
-    preview.width = w;
-    preview.height = h;
-    const a = ctx2d(src).getImageData(0, 0, w, h).data;
-    if (!other) {
-      last = { changed: 0, ratio: 0, peak: 0, box: null, shift: null, total: w * h };
-      ctx.putImageData(new ImageData(new Uint8ClampedArray(a), w, h), 0, 0);
-      sync();
-      return;
-    }
-    const b = pixelsOf(other.source, other.width, other.height, w, h);
-    const res = compareFrames(a, b, w, h, state);
-    last = res;
-    ctx.putImageData(new ImageData(res.data, w, h), 0, 0);
     sync();
   }
 
   function sync() {
-    const rows = [
-      statRow("改动", ws.doc && other ? `${last.changed} 个像素` : "还没选第二张"),
-      statRow("占比", `${(last.ratio * 100).toFixed(1)}%`),
-      statRow("最强处", last.peak > 0 ? `${last.peak.toFixed(1)} 级` : "没有差异"),
-      statRow("改动范围", last.box ? `${last.box.w} × ${last.box.h} 在 (${last.box.x}, ${last.box.y})` : "—"),
-      statRow(
-        "对齐",
-        last.shift && last.shift.ok
-          ? `挪回 ${last.shift.dx.toFixed(1)}, ${last.shift.dy.toFixed(1)}`
-          : state.align
-            ? "没估到位移"
-            : "没做",
-      ),
-      statRow("输出尺寸", ws.doc ? `${ws.doc.width} × ${ws.doc.height}` : "—"),
-    ];
+    const output = ws.doc && outputSize(ws.state);
+    const rows = [statRow("预览尺寸", preview.width + " × " + preview.height)];
+    if (ws.doc && last) {
+      rows.push(
+        statRow("预览改动", `${last.changed} / ${last.total} 个像素`),
+        statRow("占比", (last.ratio * 100).toFixed(2) + "%"),
+        statRow("最强处", last.peak.toFixed(1) + " 级"),
+        statRow("预览改动范围", last.box ? `${last.box.w} × ${last.box.h} 在 (${last.box.x}, ${last.box.y})` : "—"),
+        statRow("对齐", last.shift?.ok ? `平移 ${last.shift.dx}, ${last.shift.dy}` : state.align ? "未估到位移" : "直接比"),
+      );
+    }
+    if (output) rows.push(statRow("输出尺寸", output.width + " × " + output.height));
     stats.replaceChildren(...rows);
-    saveBtn.disabled = !ws.doc || !other;
+    clearBtn.disabled = !other && !reading;
+    job.sync();
   }
 
-  function syncList() {
-    list.textContent = other
-      ? `正在跟「${other.name || "第二张"}」比`
-      : "还没选第二张 —— 小窗用「同一张图改了三处」演示这项在做什么。";
-    sync();
+  function onImage() {
+    if (disposed) return;
+    if (other?.doc && (other.doc === ws.doc || !ws.docs.includes(other.doc))) other = null;
+    const options = [el("option", { value: "", text: "请选择另一张图片" })];
+    ws.docs.forEach((doc, i) => {
+      if (doc !== ws.doc) options.push(el("option", { value: i, text: `#${i + 1} ${doc.file.name}` }));
+    });
+    chooseField.hidden = options.length < 2;
+    choose.replaceChildren(...options);
+    choose.value = other?.doc ? String(ws.docs.indexOf(other.doc)) : "";
+    list.textContent = reading ? "正在读取对照图…" : other
+      ? "正在比较「" + other.name + "」" + (other.doc ? "，含该图的编辑。" : "。")
+      : ws.doc ? "未选择对照图，预览显示当前画布。" : "先打开图片。下方为演示效果。";
+    pair = null;
+    paint();
   }
 
   pick.onchange = async () => {
-    const file = (pick.files ?? [])[0];
+    const file = pick.files?.[0];
     pick.value = "";
     if (!file) return;
     if (file.size > MAX_BYTES) {
-      ws.status.error(`${file.name} 太大了，先缩一下`);
+      ws.toast(file.name + " 超过 40 MiB，请缩小后再试", { type: "error" });
       return;
     }
-    ws.status.show(`正在读 ${file.name}…`);
+    reading = true;
+    job.cancel();
+    list.textContent = "正在读取对照图…";
+    sync();
     try {
       const img = await picker.read(file);
-      if (!img) { ws.status.done(); return; }
-      if (other && other.owns) releaseSource(other.source);
-      other = { source: img.source, width: img.width, height: img.height, name: file.name, owns: true };
-      ws.status.done("第二张已就位");
+      if (img) replace({ source: img.source, width: img.width, height: img.height, name: file.name });
     } catch (err) {
-      ws.status.error(`读不了：${err?.message ?? err}`);
+      if (disposed) return;
+      reading = false;
+      ws.toast("无法读取对照图。" + err.message, { type: "error" });
+      onImage();
     }
-    syncList();
-    paint();
   };
-
-  async function save() {
-    if (!ws.doc || !other) return;
-    saveBtn.disabled = true;
-    const label = saveBtn.textContent;
-    saveBtn.textContent = "正在比…";
-    ws.status.show("正在比…");
-    try {
-      const canvas = currentCanvas(ws);
-      const w = canvas.width;
-      const h = canvas.height;
-      const a = ctx2d(canvas).getImageData(0, 0, w, h).data;
-      const b = pixelsOf(other.source, other.width, other.height, w, h);
-      const res = compareFrames(a, b, w, h, normalize(state));
-      const out = makeCanvas(w, h);
-      ctx2d(out).putImageData(new ImageData(res.data, w, h), 0, 0);
-      const blob = await encodeCanvas(out, { format: fmt, quality: quality / 100 });
-      const ext = fmt === "jpeg" ? "jpg" : fmt;
-      const stem = stripExt(baseName(ws.doc.file?.name || "image")) || "image";
-      download(blob, `${stem}-diff.${ext}`);
-      ws.status.done(`改动 ${res.changed} 个像素 · ${formatBytes(blob.size)}`);
-    } catch (err) {
-      ws.status.error(`比对失败：${err?.message ?? err}`);
-    } finally {
-      saveBtn.textContent = label;
-      sync();
-    }
-  }
-
-  // 第二张图是面板自己拿着的一份像素，跟「当前打开了哪些图」无关；换图只要重画。
-  const onImage = () => paint();
 
   return {
     title: "图像差异",
     desc: "拿另一张图跟当前画布逐像素比，标出哪里变了、变了多少。修图前后核对、压缩前后画质、截图有没有改，一眼看明白。",
     build() {
-      syncNote();
-      syncList();
-      paint();
-      const offs = [ws.on("load", onImage), ws.on("select", onImage), ws.on("history", onImage)];
+      onImage();
+      const offs = ["load", "select", "docs"].map(event => ws.on(event, onImage));
       return {
+        keepOnDocChange: true,
         nodes: [
           group(
             "第二张",
+            chooseField,
             pickBtn,
             pick,
             list,
-            hint("比的时候按铺满对齐（不拉伸）：两张比例不一样时以当前画布为准，多出来的裁掉。"),
+            hint("两图比例不同时，对照图按当前画布居中铺满，超出边缘的部分会被裁掉。"),
           ),
           group("看哪种", modeChips, hint("热力图看强弱、放大灰阶看微弱差异、原图叠红看位置、改动区域只看有没有变。")),
           group(
@@ -326,16 +366,21 @@ export function imgdiffPanel(ws) {
           group("结果", preview, stats),
           group(
             "带走",
-            saveBtn,
+            job.progress,
+            job.button,
             clearBtn,
-            hint("导出的是全分辨率结果，不是小窗那张。没选第二张时小窗用的是演示素材，不会进导出。"),
+            hint("预览最长边 236 像素。导出按当前编辑后的实际尺寸重新比较，细微改动数量可能不同。"),
           ),
           note,
         ],
         dispose() {
+          disposed = true;
+          job.dispose();
+          pair = last = null;
+          preview.width = preview.height = 0;
           picker.cancel();
           offs.forEach((off) => off());
-          if (other && other.owns) releaseSource(other.source);
+          if (other?.source) releaseSource(other.source);
           other = null;
         },
       };
