@@ -73,13 +73,14 @@ function checkPdf(bytes, sheets, sizes) {
   assert.deepEqual(boxes, sheets);
   const images = [...s.matchAll(/\/Subtype \/Image \/Width (\d+) \/Height (\d+) .*?\/Length (\d+) >>\nstream\n/g)];
   assert.deepEqual(images.map(m => [Number(m[1]), Number(m[2])]), sizes);
-  for (const m of images) {
+  return images.map(m => {
     const start = m.index + m[0].length;
     const end = start + Number(m[3]);
     assert.equal(bytes.readUInt16BE(start), 0xffd8);
     assert.equal(bytes.readUInt16BE(end - 2), 0xffd9);
     assert.ok(s.startsWith("\nendstream", end));
-  }
+    return bytes.subarray(start, end);
+  });
 }
 
 try {
@@ -99,6 +100,41 @@ try {
   await button("横向").click();
   checkPdf(await save(pdf, "blue.pdf"), [landscape, landscape], [[24, 48], [48, 24]]);
   console.log("PDF 的取消、重排、命名、纸张方向、JPEG 流和页序通过");
+
+  const masked = await file("edited.png", 144, 96, "red");
+  await load("redact", [masked, blue, red]);
+  await button("纯黑遮挡").click();
+  const box = await page.locator(".redact-layer").boundingBox();
+  await page.mouse.move(box.x + 25, box.y + 20);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 120, box.y + 76, { steps: 4 });
+  await page.mouse.up();
+  await page.keyboard.press("Control+k");
+  await page.locator(".fz-input").fill("topdf");
+  await page.locator('.fz-row[data-cmd="topdf"]').click();
+  await button("A4").click();
+  await button("逐页自动").click();
+  const rangeInput = side.getByLabel("导出页码");
+  assert.equal(await button("各自编辑").getAttribute("aria-pressed"), "true");
+  const prior = downloads;
+  await rangeInput.fill("1,4");
+  await button(pdf).click();
+  assert.equal(await rangeInput.getAttribute("aria-invalid"), "true");
+  assert.equal(downloads, prior);
+  await rangeInput.fill("２－１，2");
+  await side.getByText("导出顺序 2 → 1", { exact: true }).waitFor();
+  const editedPages = checkPdf(await save(pdf, "blue.pdf"), [portrait, landscape], [[24, 48], [144, 96]]);
+  const [center, outside] = await sampleImage(editedPages[1], [[72, 48], [5, 5]]);
+  assert.ok(center.slice(0, 3).every(channel => channel < 8), JSON.stringify(center));
+  assert.ok(outside[0] > 240 && outside[1] < 10);
+  await button("列表原图").click();
+  assert.ok(await page.locator(".mask-note").isVisible());
+  await rangeInput.fill("1");
+  const [original] = checkPdf(await save(pdf, "edited.pdf"), [landscape], [[144, 96]]);
+  const [unmasked] = await sampleImage(original, [[72, 48]]);
+  assert.ok(unmasked[0] > 240 && unmasked[1] < 10);
+  assert.deepEqual(await page.locator(".doc-name").allTextContents(), ["edited.png", "blue.png", "red.png"]);
+  console.log("PDF 各自编辑与原图、嵌图打码、无效页码、倒序和重复页验证通过");
 
   const many = Array.from({ length: 14 }, (_, i) => ({ ...red, name: "frame-" + i + ".png" }));
   await load("contactsheet", many);

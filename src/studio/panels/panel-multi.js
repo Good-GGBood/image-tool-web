@@ -11,7 +11,8 @@ import { MODES, ALIGNS, FITS, DEFAULT as STITCH_DEFAULT, computeLayout, drawStit
 import { makeCanvas, ctx2d, encodeCanvas, supportsFormat, EXT } from "../../core/encode.js";
 import { fitPreview, paintCheckerboard } from "../../core/transform.js";
 import { exportJob } from "../export-job.js";
-import { batchExport } from "../batch-export.js";
+import { batchExport, exportDocument } from "../batch-export.js";
+import { pageRange } from "../../core/page-range.js";
 import { maskCount } from "../batch-source.js";
 import {
   field, group, chips, seg, slider, formatSeg, statRow, hint, targetSizeControl,
@@ -361,16 +362,50 @@ export function stitchPanel(ws) {
   };
 }
 
+/** 只有显式选择原图才可在有遮挡时覆盖自动选择。 */
+function sourcePicker(ws, opts, cancel) {
+  let chosen = false;
+  const note = hint("");
+  const control = seg([[false, "列表原图"], [true, "各自编辑"]], false, edited => {
+    chosen = true;
+    if (opts.edited === edited) return;
+    cancel();
+    opts.edited = edited;
+    sync();
+  });
+  control.setAttribute("aria-label", "图片来源");
+
+  function sync() {
+    const masked = maskCount(ws);
+    if (!chosen) opts.edited = masked > 0;
+    control.set(opts.edited);
+    ws.warnIfOriginal(!opts.edited, "「列表原图」会导出打码前的图片。需要保留遮挡时，请选择「各自编辑」。");
+    note.textContent = opts.edited
+      ? "保留每张图各自的裁剪、打码、调色等单图编辑。未编辑的图按原图处理。"
+      : "忽略画布编辑，包括裁剪和打码。仅使用原文件。";
+    return masked;
+  }
+  return { node: group("图片来源", control, note), sync };
+}
+
 /* ---------------- 转 PDF ---------------- */
 
 export function topdfPanel(ws) {
   return {
     title: "转 PDF",
-    desc: "列表中每张图排成一页，顺序就是列表顺序。",
+    desc: "每张图排成一页。可按列表顺序导出，也可指定页码和顺序。",
     build() {
       const opts = { size: "auto", orientation: "portrait", margin: 0, quality: 0.9 };
       const info = el("div.stats");
 
+      const source = sourcePicker(ws, opts, () => job.cancel());
+      const range = el("input", {
+        type: "text", maxlength: 256, placeholder: "留空导出全部，例如 1,3-5",
+        "aria-describedby": "pdf-page-note",
+        oninput() { job.cancel(); refresh(); },
+      });
+      const pageNote = el("div.hint#pdf-page-note", { role: "status" });
+      let order = [];
       const sizeChips = chips(SIZES.map((s) => [s.key, s.label]), "auto", (key) => {
         opts.size = key;
         marginField.hidden = directionField.hidden = key === "auto";
@@ -394,8 +429,23 @@ export function topdfPanel(ws) {
       const q = slider({ min: 40, max: 95, value: 90, format: (v) => `${v}%`, onInput: (v) => { opts.quality = v / 100; } });
 
       function refresh() {
+        source.sync();
+        const count = ws.docs.length;
+        let error = "";
+        try {
+          order = pageRange(range.value, count);
+        } catch (err) {
+          order = [];
+          error = err.message;
+        }
+        range.setCustomValidity(error);
+        range.setAttribute("aria-invalid", String(Boolean(error)));
+        pageNote.classList.toggle("is-bad", Boolean(error));
+        pageNote.textContent = error || (range.value.trim()
+          ? "导出顺序 " + order.slice(0, 10).map(i => i + 1).join(" → ") + (order.length > 10 ? " …" : "")
+          : "按列表从 1 开始计数。可倒序，如 5-3,1。重复页只取第一次。");
         info.replaceChildren(
-          statRow("页数", `${ws.docs.length} 页`),
+          statRow("页数", `${order.length} 页 / 共 ${count} 张`),
           statRow("纸张", SIZES.find(s => s.key === opts.size)?.label ?? "跟随图片"),
           ...(opts.size === "auto" ? [] : [statRow("方向", directions.find(([key]) => key === opts.orientation)[1])]),
         );
@@ -403,16 +453,16 @@ export function topdfPanel(ws) {
 
       const job = exportJob(ws, {
         title: "合成 PDF 并下载",
+        valid: () => range.reportValidity() && order.length > 0,
         async execute({ docs, signal, update }) {
-          const { size, margin, orientation, quality } = opts;
-          const base = stripExt(baseName(docs[0].file.name)) || "images";
+          const { size, margin, orientation, quality, edited } = opts;
+          const selected = order.map(index => docs[index]);
+          const base = stripExt(baseName(selected[0].file.name)) || "images";
           const pages = [];
-          for (const [i, d] of docs.entries()) {
+          for (const [i, d] of selected.entries()) {
             signal.throwIfAborted();
-            update("正在处理第 " + (i + 1) + " / " + docs.length + " 页…");
-            const { blob, width, height } = await exportImage(d.source, {
-              crop: { x: 0, y: 0, w: d.width, h: d.height }, rotate: 0, flipH: false, flipV: false, resize: null,
-            }, { format: "jpeg", quality, signal });
+            update("正在处理第 " + (i + 1) + " / " + selected.length + " 页…");
+            const { blob, width, height } = await exportDocument(ws, d, edited, { format: "jpeg", quality, signal });
             pages.push({ jpeg: blob, width, height });
           }
           signal.throwIfAborted();
@@ -423,16 +473,19 @@ export function topdfPanel(ws) {
 
       const offDocs = ws.on("docs", refresh);
       const offLoad = ws.on("load", refresh);
+      const offSelect = ws.on("select", refresh);
       refresh();
 
       return {
         nodes: [
+          source.node,
+          group("页面", field("导出页码", range), pageNote),
           group("纸张", sizeChips, directionField, marginField),
           group("质量", field("JPEG 质量", q.input, q.out)),
-          group("页数", info, hint("每张原图会按所选质量转成 JPEG，透明处铺白底。PDF 直接嵌入这些 JPEG。"),
+          group("页数", info, hint("选中的图片按指定质量转为 JPEG，透明处铺白底。PDF 直接嵌入这些 JPEG。"),
             job.progress, job.button),
         ],
-        dispose() { job.dispose(); offDocs(); offLoad(); },
+        dispose() { job.dispose(); offDocs(); offLoad(); offSelect(); },
       };
     },
   };
@@ -445,17 +498,8 @@ export function batchPanel(ws) {
     title: "批量",
     desc: "按列表顺序导出 ZIP，可统一设置图片格式、体积上限和最大边长。",
     build() {
-      const opts = { format: "webp", quality: 0.8, target: null, edited: maskCount(ws) > 0 };
-      let sourceChosen = false;
-      const sourceHint = hint("");
-      const source = seg([[false, "列表原图"], [true, "各自编辑"]], opts.edited, edited => {
-        sourceChosen = true;
-        if (opts.edited === edited) return;
-        batch.cancel();
-        opts.edited = edited;
-        refresh();
-      });
-      source.setAttribute("aria-label", "批量图片来源");
+      const opts = { format: "webp", quality: 0.8, target: null };
+      const source = sourcePicker(ws, opts, () => batch.cancel());
       const info = el("div.stats");
       const fmtSeg = formatSeg(IMG_FORMATS, opts.format, (f) => {
         opts.format = f;
@@ -471,15 +515,7 @@ export function batchPanel(ws) {
 
       function refresh() {
         const total = ws.docs.reduce((s, d) => s + d.file.size, 0);
-        const masked = maskCount(ws);
-        if (masked && !opts.edited && !sourceChosen) {
-          opts.edited = true;
-          source.set(true);
-        }
-        ws.warnIfOriginal(!opts.edited, "「列表原图」会导出打码前的图片。需要保留遮挡时，请选择「各自编辑」。");
-        sourceHint.textContent = opts.edited
-          ? "保留每张图各自的裁剪、打码、调色等单图编辑。未编辑的图按原图处理。"
-          : "忽略画布编辑，包括裁剪和打码。仅使用原文件。";
+        const masked = source.sync();
         info.replaceChildren(
           statRow("张数", `${ws.docs.length} 张`),
           statRow("原始总体积", formatBytes(total)),
@@ -495,7 +531,7 @@ export function batchPanel(ws) {
 
       return {
         nodes: [
-          group("图片来源", source, sourceHint),
+          source.node,
           group("输出格式", fmtSeg, qualityField),
           group("目标体积", field("每张上限", target.input), target.note),
           batch.settings,

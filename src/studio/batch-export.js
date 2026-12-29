@@ -10,6 +10,14 @@ import { exportJob } from "./export-job.js";
 import { batchSource } from "./batch-source.js";
 import { effectOptsOf } from "./workspace.js";
 
+/** ZIP 与 PDF 使用同一张编辑参数表和坐标换算。 */
+export function exportDocument(ws, doc, edited, params, maxEdge = 0) {
+  if (!edited) return exportImage(doc.source, stateFor(doc, { resize: { maxEdge } }), params);
+  const { state, edits } = batchSource(ws, doc, maxEdge);
+  const options = edits ? { ...effectOptsOf(edits, params), signal: params.signal } : params;
+  return exportImage(doc.source, state, options);
+}
+
 export function batchExport(ws, { opts, target, canApply }) {
   const apply = !!canApply;
   const title = apply ? "套用到全部并下载 ZIP" : "全部处理并下载 ZIP";
@@ -48,17 +56,17 @@ export function batchExport(ws, { opts, target, canApply }) {
       const nameOf = numbering();
       const perImage = !apply && opts.edited;
       const maxEdge = edge.value ? edge.valueAsNumber : 0;
-      const state = apply ? structuredClone(ws.state) : { resize: maxEdge ? { maxEdge } : null };
-      const params = { format, quality, targetBytes };
+      const state = apply ? structuredClone(ws.state) : null;
+      const params = { format, quality, targetBytes, signal };
       const entries = [];
       let missed = 0;
-      const effects = apply ? effectOptsOf(ws, params, overridesForAll()) : params;
+      const effects = apply ? { ...effectOptsOf(ws, params, overridesForAll()), signal } : null;
       for (const [i, doc] of docs.entries()) {
         signal.throwIfAborted();
         update("正在处理 " + doc.file.name, "取消处理（" + (i + 1) + " / " + docs.length + "）");
-        const input = perImage ? batchSource(ws, doc, maxEdge) : { state: stateFor(doc, state) };
-        const paramsForDoc = input.edits ? effectOptsOf(input.edits, params) : effects;
-        const res = await exportImage(doc.source, input.state, { ...paramsForDoc, signal });
+        const res = apply
+          ? await exportImage(doc.source, stateFor(doc, state), effects)
+          : await exportDocument(ws, doc, perImage, params, maxEdge);
         signal.throwIfAborted();
         if (!res.reached) missed++;
         entries.push({ name: nameOf(doc.file.name, i) + "." + res.ext, blob: res.blob });
