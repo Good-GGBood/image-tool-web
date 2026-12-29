@@ -43,7 +43,7 @@ export const DEFAULT = {
   margin: 10, // 页边距，mm
   gutter: 4, // 格与格之间的间隙，mm
   caption: 5, // 每格下方留多高写字，mm。0 = 不留
-  fontSize: 0, // 0 = 按 caption 高度自动定
+  fontSize: 0, // 毫米，0 = 按 caption 高度自动定
   order: "lrtb",
   label: "index",
   dpi: 150,
@@ -115,23 +115,27 @@ export function cellPlan(opts, count) {
   const innerW = Math.max(1, pw - o.margin * 2);
   const innerH = Math.max(1, ph - o.margin * 2);
   const cols = Math.max(1, o.cols);
-  // 格宽把 gutter 摊掉：n 列之间有 n-1 道缝
-  const cellW = Math.max(1, (innerW - o.gutter * (cols - 1)) / cols);
+  // 每格至少留 1 mm。间隔过宽时，格宽和每格起点必须一起改用可容纳的间距。
+  const maxGap = (space, count) => count > 1 ? (space - count) / (count - 1) : Infinity;
+  const gutter = Math.max(0, Math.min(o.gutter, maxGap(innerW, cols), maxGap(innerH, o.rows)));
+  const cellW = Math.max(1, (innerW - gutter * (cols - 1)) / cols);
   // 每格至少要能放下 caption；caption 高度按毫米算，不随格宽缩
-  const capH = Math.max(0, Math.min(o.caption, cellW * 0.6));
+  const caption = Math.max(0, Math.min(o.caption, cellW * 0.6));
   // 一页最多能放几行（每格至少 16mm 高，再矮就认不出图了）
-  const rowsFit = Math.max(1, Math.floor((innerH + o.gutter) / (16 + capH + o.gutter)));
+  const rowsFit = Math.max(1, Math.floor((innerH + gutter) / (16 + caption + gutter)));
   // rows 给 0 时按张数自动定：够用就好，不把格子压到最小。
   // 7 张图排 4 栏只该占 2 行 —— 排成 11 行会让每格只有 16mm 高，白瞎半张纸。
   const n = Math.max(0, Math.round(Number(count) || 0));
   const rowsAuto = n > 0 ? Math.min(rowsFit, Math.max(1, Math.ceil(n / cols))) : rowsFit;
   const rows = o.rows > 0 ? o.rows : rowsAuto;
-  const cellH = Math.max(1, (innerH - o.gutter * (rows - 1)) / rows);
+  const cellH = Math.max(1, (innerH - gutter * (rows - 1)) / rows);
+  const capH = Math.min(caption, cellH - 1);
   const imgH = Math.max(1, cellH - capH);
   // 字号：先用用户给的，没给就按 caption 高度的 68% 估，但不超过格宽的 1/8
   const auto = Math.min(capH * 0.68, cellW / 8);
   const fontSize = o.fontSize > 0 ? o.fontSize : Math.max(0, auto);
-  return { cellW, cellH, imgH, capH, fontSize, cols, rows, innerW, innerH, perPage: cols * rows };
+  const printFontSize = o.label === "none" ? 0 : Math.min(fontSize, capH * 0.8);
+  return { cellW, cellH, gutter, imgH, capH, fontSize, printFontSize, cols, rows, innerW, innerH, perPage: cols * rows };
 }
 
 /**
@@ -164,8 +168,8 @@ export function planSheets(images, opts, names) {
         col = k % cell.cols;
         row = Math.floor(k / cell.cols);
       }
-      const x = o.margin + col * (cell.cellW + o.gutter);
-      const y = o.margin + row * (cell.cellH + o.gutter);
+      const x = o.margin + col * (cell.cellW + cell.gutter);
+      const y = o.margin + row * (cell.cellH + cell.gutter);
       const box = { x: 0, y: 0, w: cell.cellW, h: cell.imgH };
       const iw = Math.max(1, Number(img?.width) || 1);
       const ih = Math.max(1, Number(img?.height) || 1);
@@ -234,18 +238,20 @@ export function paintSheet(ctx, page, plan, opts, paint) {
   const draw = paint?.drawImage;
   for (const c of page) {
     const src = sources[c.index - 1];
+    const x = Math.round(c.imgX * k), y = Math.round(c.imgY * k);
+    const w = Math.max(1, Math.round(c.imgW * k)), h = Math.max(1, Math.round(c.imgH * k));
     if (src && draw) {
-      draw(ctx, src, Math.round(c.imgX * k), Math.round(c.imgY * k), Math.round(c.imgW * k), Math.round(c.imgH * k));
+      draw(ctx, src, x, y, w, h);
     }
     if (o.frame) {
       ctx.strokeStyle = o.ink;
       ctx.lineWidth = Math.max(1, k * 0.2);
       // 边框画出图的实际占位，不是格子 —— 留白和裁切一眼能分开
-      ctx.strokeRect(Math.round(c.imgX * k), Math.round(c.imgY * k), Math.round(c.imgW * k), Math.round(c.imgH * k));
+      if (Math.min(w, h) > ctx.lineWidth * 2) ctx.strokeRect(x, y, w, h);
     }
-    if (c.text && plan.cell.fontSize > 0) {
+    if (c.text && plan.cell.printFontSize > 0) {
       ctx.fillStyle = o.ink;
-      ctx.font = `${Math.round(plan.cell.fontSize * k)}px sans-serif`;
+      ctx.font = `${Math.max(1, Math.round(plan.cell.printFontSize * k))}px sans-serif`;
       ctx.fillText(c.text, Math.round(c.x * k), Math.round((c.captionY + c.captionH * 0.16) * k), Math.max(1, Math.floor(c.w * k)));
     }
   }

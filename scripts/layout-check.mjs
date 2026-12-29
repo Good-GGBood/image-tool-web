@@ -217,6 +217,49 @@ try {
   checkPdf(await save(sheet, "frame-0-sheet.pdf"), [portrait, portrait], [[843, 1193], [843, 1193]]);
   console.log("联系表可逐页导图，PDF 覆盖全部页面，改变 DPI 不改变 A4 纸张尺寸");
 
+  await load("contactsheet", many.slice(0, 12));
+  await range("分辨率", 72);
+  await range("字号", 9);
+  await side.getByText("9.0 pt", { exact: true }).waitFor();
+  await range("字号", 16);
+  await side.getByText(/已按文字区域缩小字号/).waitFor();
+  await button("A5").click();
+  await range("栏数", 12);
+  await range("页边距", 40);
+  await range("格间距", 20);
+  await side.getByText(/已将格间距缩小/).waitFor();
+  await button("不写字").click();
+  const tight = await save(sheet, "frame-0-sheet.png");
+  // 逐列查找红色缩略图，确认最后一张也在右页边距之内。
+  const spans = await page.evaluate(async bytes => {
+    const bitmap = await createImageBitmap(new Blob([new Uint8Array(bytes)]));
+    const { width, height } = bitmap;
+    const ctx = new OffscreenCanvas(width, height).getContext("2d");
+    ctx.drawImage(bitmap, 0, 0);
+    bitmap.close();
+    const px = ctx.getImageData(0, 0, width, height).data;
+    const spans = [];
+    let active = false;
+    for (let x = 0; x < width; x++) {
+      let red = false;
+      for (let y = 0; y < height; y++) {
+        const at = 4 * (x + width * y);
+        if (px[at] > 245 && px[at + 1] < 10 && px[at + 2] < 10) { red = true; break; }
+      }
+      if (red && !active) spans.push(x);
+      active = red;
+    }
+    return spans;
+  }, [...tight]);
+  assert.equal(spans.length, 12);
+  assert.ok(spans[0] >= 113 && spans.at(-1) < 307);
+  await page.keyboard.press("Control+k");
+  await page.locator(".fz-input").fill("topdf");
+  await page.locator('.fz-row[data-cmd="topdf"]').click();
+  await button(pdf).waitFor();
+  assert.deepEqual(await view(), [48, 24, 255, 0, 0, 255]);
+  console.log("联系表的手动字号、A5 极限间距下的 12 张缩略图及离开面板后恢复预览通过");
+
   await load("imposition", [red, blue]);
   await button("PDF").click();
   await range("分辨率", 72);

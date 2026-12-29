@@ -21,7 +21,6 @@ import {
   ORDERS,
   PAPERS,
   autoCols,
-  cellPlan,
   mmToPx,
   normalize,
   pageCount,
@@ -111,7 +110,7 @@ export function contactSheetPanel(ws) {
         value: opts.fontSize,
         format: (v) => (v ? `${v} pt` : "自动"),
         onInput: (v) => {
-          opts.fontSize = v;
+          opts.fontSize = v * 25.4 / 72;
           draw();
         },
       });
@@ -185,7 +184,7 @@ export function contactSheetPanel(ws) {
           ws.render();
           return;
         }
-        const cell = cellPlan(opts, plan.count);
+        const cell = plan.cell;
         info.replaceChildren(
           statRow("张数", `${plan.count} 张`),
           statRow("版面", `${cell.cols} 栏 × ${cell.rows} 行`),
@@ -198,8 +197,14 @@ export function contactSheetPanel(ws) {
             "像素",
             `${mmToPx(plan.sheet.w, opts.dpi)} × ${mmToPx(plan.sheet.h, opts.dpi)}`,
           ),
-          statRow("字号", opts.label !== "none" && cell.fontSize > 0 ? `${cell.fontSize.toFixed(1)} mm` : "不写字"),
+          statRow("实际字号", cell.printFontSize > 0 ? `${(cell.printFontSize * 72 / 25.4).toFixed(1)} pt` : "不写字"),
         );
+        if (cell.gutter < opts.gutter) {
+          sheets.append(hint(`已将格间距缩小到 ${cell.gutter.toFixed(2)} mm，避免图片超出纸张。`));
+        }
+        if (cell.printFontSize && cell.printFontSize < opts.fontSize) {
+          sheets.append(hint("已按文字区域缩小字号。可调高「字高预留」。"));
+        }
         preview.textContent = plan.pageCount > 1
           ? "第 " + (page + 1) + " / " + plan.pageCount + " 页。图片导出当前页，PDF 包含全部页面。"
           : "";
@@ -304,6 +309,7 @@ export function contactSheetPanel(ws) {
           offDocs();
           offLoad();
           ws.drawCustom = null;
+          ws.render();
         },
       };
     },

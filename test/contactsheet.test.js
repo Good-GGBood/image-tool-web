@@ -295,6 +295,33 @@ function fakeCtx() {
   };
 }
 
+test("极端边距、栏数、行数和间距下，图片与文字均不超过纸张可用区", () => {
+  for (const [paper] of PAPERS) for (const rows of [0, 1, 12]) for (const cols of [1, 4, 12]) {
+    const opts = { paper, cols, rows, gutter: 20, margin: 40, caption: 20, fontSize: 16 };
+    const { cell, pages, sheet } = planSheets(imgs(147), opts);
+    assert.ok(cell.gutter >= 0 && cell.gutter <= opts.gutter);
+    assert.ok(cell.printFontSize <= cell.capH);
+    assert.equal(pages.flat().length, 147);
+    for (const c of pages.flat()) {
+      assert.ok(c.x + c.w <= sheet.w - 40 + 1e-8);
+      assert.ok(c.captionY + c.captionH <= sheet.h - 40 + 1e-8);
+    }
+  }
+});
+
+test("极细图片至少画一像素，文字区为零时手填字号也不绘字", () => {
+  const opts = { dpi: 72, caption: 0, fontSize: 12, frame: true };
+  const plan = planSheets([{ width: 1, height: 2400 }, { width: 2400, height: 1 }], opts);
+  const ctx = fakeCtx();
+  paintSheet(ctx, plan.pages[0], plan, opts, {
+    images: [1, 2], drawImage: (c, src, x, y, w, h) => c.drawImage(w, h),
+  });
+  assert.equal(ctx.calls.drawImage[0][0], 1);
+  assert.equal(ctx.calls.drawImage[1][1], 1);
+  assert.equal(ctx.calls.fillText.length, 0);
+  assert.equal(ctx.calls.strokeRect.length, 0);
+});
+
 test("paintSheet：先铺底色，再画图，再写字", () => {
   const opts = { cols: 2, dpi: 100, caption: 6, frame: false };
   const plan = planSheets(imgs(3), opts, names(3));
