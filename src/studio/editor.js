@@ -36,6 +36,7 @@ import { DEFAULT as MOTION_DEFAULT, isIdentity as isMotionIdentity } from "../co
 import { DEFAULT as OILPAINT_DEFAULT } from "../core/oilpaint.js";
 import { DEFAULT as SKETCH_DEFAULT } from "../core/sketch.js";
 import { DEFAULT as LINEART_DEFAULT, isIdentity as isLineArtIdentity } from "../core/lineart.js";
+import { DEFAULT as ABERRATION_DEFAULT } from "../core/aberration.js";
 import { DEFAULT as NDGRAD_DEFAULT } from "../core/ndgrad.js";
 import { DEFAULT as RIPPLE_DEFAULT } from "../core/ripple.js";
 import { DEFAULT as TEXTURE_DEFAULT } from "../core/texture.js";
@@ -208,6 +209,7 @@ const defaults = {
   sketch: SKETCH_DEFAULT,
   lineart: LINEART_DEFAULT,
   ndgrad: NDGRAD_DEFAULT,
+  aberration: ABERRATION_DEFAULT,
   ripple: RIPPLE_DEFAULT,
   texture: TEXTURE_DEFAULT,
   speedline: SPEEDLINE_DEFAULT,
@@ -370,6 +372,7 @@ export function restoreEffects(ws, snap) {
   ws.sketch = { ...snap.sketch };
   ws.lineart = { ...snap.lineart };
   ws.ndgrad = { ...snap.ndgrad };
+  ws.aberration = { ...(snap.aberration ?? ABERRATION_DEFAULT) };
   ws.ripple = { ...snap.ripple };
   ws.texture = { ...snap.texture };
   ws.speedline = { ...snap.speedline };
@@ -526,6 +529,7 @@ export function paintEffects(ws, ctx, pv, out) {
     sketch: ws.sketch,
     lineart: ws.lineart && !isLineArtIdentity(ws.lineart) ? ws.lineart : null,
     ndgrad: ws.ndgrad,
+    aberration: ws.aberration,
     ripple: ws.ripple,
     texture: ws.texture,
     speedline: ws.speedline,
@@ -701,6 +705,7 @@ export function currentCanvas(ws, maxEdge = 0) {
     sketch: ws.sketch,
     lineart: ws.lineart,
     ndgrad: ws.ndgrad,
+    aberration: ws.aberration,
     ripple: ws.ripple,
     texture: ws.texture,
     speedline: ws.speedline,

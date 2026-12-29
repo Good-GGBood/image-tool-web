@@ -218,9 +218,10 @@ export function collagePanel(ws) {
           const canvas = makeCanvas(out.width, out.height);
           // 纸底本身就是不透明的，JPEG 不会变黑；贴图带透明时纸色会透出来，这正是想要的效果
           paintCollage(canvas.getContext("2d"), src, src.width, src.height, out.width, out.height, opts);
-          const blob = await encodeCanvas(canvas, { format: opts.format, quality: opts.quality });
           const base = stripExt(baseName(ws.doc.file?.name || "image")) || "image";
-          download(blob, `${base}-collage.${EXT[opts.format]}`);
+          const filename = `${base}-collage.${EXT[opts.format]}`;
+          const blob = await encodeCanvas(canvas, { format: opts.format, quality: opts.quality });
+          download(blob, filename);
           ws.status.done(`已导出 ${out.width} × ${out.height} · ${formatBytes(blob.size)}`);
         } catch (err) {
           ws.toast(`拼贴失败：${err.message}`, { type: "error" });

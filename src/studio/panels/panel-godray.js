@@ -301,18 +301,14 @@ export function godrayPanel(ws) {
           group("预设", presetBox, hint("「林间」是最常见的丁达尔，「窗缝」又窄又硬，「大雾」几乎散成一片。")),
           group(
             "光柱",
-            strength.input,
-            strength.out,
-            length.input,
-            length.out,
+            field("光柱强度", strength.input, strength.out),
+            field("光柱长度", length.input, length.out),
             hint("强度是光有多亮，长度是光能走多远（按短边折算）。走不到的地方一点都不加。"),
           ),
           group(
             "散开",
-            scatter.input,
-            scatter.out,
-            seed.input,
-            seed.out,
+            field("散射程度", scatter.input, scatter.out),
+            field("形状种子", seed.input, seed.out),
             hint("散得越开，柱子边界越软，最后糊成一片雾；收得越紧越像刀切。种子只换柱子的形状。"),
           ),
           group(

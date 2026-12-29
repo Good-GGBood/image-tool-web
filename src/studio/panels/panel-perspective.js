@@ -10,7 +10,7 @@ import { DEFAULT, orderQuad, clampQuad, isIdentityQuad, quadSize, applyPerspecti
 import { makeCanvas, encodeCanvas } from "../../core/encode.js";
 import { formatBytes, stripExt, baseName } from "../../core/format.js";
 import { el } from "../../ui/dom.js";
-import { group, slider, formatSeg, primaryBtn, ghostBtn, hint, statRow } from "../controls.js";
+import { field, group, slider, formatSeg, primaryBtn, ghostBtn, hint, statRow } from "../controls.js";
 import { download, currentCanvas } from "../workspace.js";
 
 /** 主画布用的源图长边上限 */
@@ -54,7 +54,7 @@ export function perspectivePanel(ws) {
           opts.quality = v / 100;
         },
       });
-      const qualityField = el("div", {}, quality.input, quality.out);
+      const qualityField = field("质量", quality.input, quality.out);
       const fmtSeg = formatSeg(["jpeg", "png", "webp"], opts.format, (f) => {
         opts.format = f;
         qualityField.hidden = f === "png";

@@ -792,7 +792,7 @@ export function renderToCanvas(source, state, { regions = null, watermark = null
   // 调色放在打码之后、水印之前：打码块跟着一起调，水印不该被调色影响。
   // 降噪最前（先把灰去掉），曲线紧跟调色（任意映射能做固定公式做不到的局部斜率），
   // 局部对比再次（先拉暗部层次），锐化最后（先定调子再谈细节，否则放大噪声）。
-  applyPixelEffects(ctx, width, height, { liquify, denoise, retouch, wb, adjust, replace, hue, channel, mono, curves, gradient, toning, lut, colormatch, colorblind, clahe, sharpen, tilt, radial, grain, dither, halftone, mask, dehaze, glow, starburst, godray, motion, oilpaint, sketch, lineart, ndgrad, aberration, ripple, texture, speedline, colorbalance, pixelate, orton, colorpop, lightleak, glitch, scanline, bokeh, vintage, woodcut, watercolor, inkwash, emboss, redeye, flare, levels, shadowhl, double, inpaint, hsl, lowpoly, lighting, cmyk, docscan, pixelsort, polar, pagecurl, weather, longshadow, deband, wetglass, tileable, tonemap, negative, chromakey, colortoalpha, freqsep, descratch, deglare, falsecolor, halation, anamorphic, keystone, panini, defringe, descreen, fftnotch, deblock, devignette, dering, deseal, deconvolve, destripe, chromanoise, normalmap, radialfilter, stegano, loupe, clone, crossprocess, primarygrade, lumamask, highrec, contour, anaglyph, cyanotype, skyreplace, lensdirt, meshwarp, crayon, foil, marbling, weave, scraperboard, waxseal, selective, rubbing, crumple, riso, stainedglass, rust, woodgrain, crackle, papercut, twirl, jigsaw, stipple, stereogram, camouflage, tartan, engrave, indexed, leather, frost, brushedmetal, drybrush, duotonecurve, fracture, separation });
+  applyPixelEffects(ctx, width, height, { liquify, denoise, retouch, wb, adjust, replace, hue, channel, mono, curves, gradient, toning, lut, colormatch, colorblind, clahe, sharpen, tilt, radial, grain, dither, halftone, mask, dehaze, glow, starburst, godray, motion, oilpaint, sketch, lineart, ndgrad, aberration, ripple, texture, speedline, colorbalance, pixelate, orton, colorpop, lightleak, glitch, scanline, bokeh, vintage, woodcut, watercolor, inkwash, emboss, redeye, flare, levels, shadowhl, double, inpaint, hsl, lowpoly, lighting, cmyk, docscan, pixelsort, polar, pagecurl, weather, longshadow, deband, wetglass, tileable, tonemap, negative, chromakey, colortoalpha, freqsep, descratch, deglare, falsecolor, halation, anamorphic, keystone, panini, defringe, descreen, fftnotch, deblock, devignette, dering, deseal, deconvolve, destripe, chromanoise, normalmap, radialfilter, loupe, clone, crossprocess, primarygrade, lumamask, highrec, contour, anaglyph, cyanotype, skyreplace, lensdirt, meshwarp, crayon, foil, marbling, weave, scraperboard, waxseal, selective, rubbing, crumple, riso, stainedglass, rust, woodgrain, crackle, papercut, twirl, jigsaw, stipple, stereogram, camouflage, tartan, engrave, indexed, leather, frost, brushedmetal, drybrush, duotonecurve, fracture, separation });
   // 水印压在最上面（含打码区域，避免先盖水印再被糊掉）。图片水印在文字水印下面
   if (stamp?.src) drawStamp(ctx, stamp.src, width, height, stamp);
   if (watermark?.text) drawWatermark(ctx, watermark, width, height);
@@ -805,6 +805,13 @@ export function renderToCanvas(source, state, { regions = null, watermark = null
   // （不填底色就留透明）。它是收尾的一步，不在滤镜链里 —— 轮廓之外的像素本来就
   // 不该存在，所以必须等所有绘制做完才清掉。
   if (shape) applyShape(ctx, width, height, shape);
+  // 预览可随滤镜链渲染，但成品必须等蒙版、文字和轮廓全部合成以后再写入。
+  if (stegano && !isSteganoIdentity(stegano)) {
+    const img = ctx.getImageData(0, 0, width, height);
+    const result = applyStegano(img.data, width, height, stegano);
+    if (!result.ok) throw new Error(`盲水印需要 ${result.used} 字节，成品的不透明区域只能写入 ${result.capacity} 字节。请缩短文字或增加位平面。`);
+    ctx.putImageData(img, 0, 0);
+  }
   return { canvas, width, height };
 }
 

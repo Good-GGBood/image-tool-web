@@ -305,3 +305,10 @@ test("PRESETS 自洽：每档 key 唯一、都能拼出合法状态", () => {
   }
   assert.equal(isIdentity(presetOf("nope")), true);
 });
+
+test("面板主动应用预设时启用强度，不动和未知项仍保持原图", () => {
+  for (const { key } of PRESETS) {
+    assert.equal(isIdentity(presetOf(key, 100)), key === "none", key);
+  }
+  assert.deepEqual(presetOf("unknown", 100), DEFAULT);
+});

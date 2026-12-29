@@ -41,3 +41,11 @@ test("自动范围按当前列表重算，不需要向文本框写入超长的�
   assert.throws(() => pageRange("倒序", 0), /导入/);
   assert.throws(() => pageRange("1-3,4", 3), /页码/);
 });
+
+test("长列表完整解析，过长时明确拒绝，不导出截断的前缀", () => {
+  const order = Array.from({ length: 92 }, (_, i) => i);
+  const input = order.map(i => i + 1).join(",");
+  assert.equal(input.length, 266);
+  assert.deepEqual(pageRange(input, 92), order);
+  assert.throws(() => pageRange("1,".repeat(4096) + "2", 2), /超过/);
+});

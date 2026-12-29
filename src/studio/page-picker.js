@@ -5,7 +5,7 @@ import { field, quickValues } from "./controls.js";
 // 联系表以打印页计数，转 PDF 和批量处理以图片在列表中的位置计数。
 export function pagePicker(help, onInput, kind = "页码", ws = null) {
   const input = el("input", {
-    type: "text", maxlength: 256, placeholder: "留空导出全部，例如 1,3-5",
+    type: "text", placeholder: "留空导出全部，例如 1,3-5",
     "aria-describedby": "page-order-note", oninput: onInput,
   });
   const note = el("div.hint#page-order-note", { role: "status" });

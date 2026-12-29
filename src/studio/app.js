@@ -780,6 +780,8 @@ function boot() {
   // 保留正在填写的页码、文件名前缀等设置。撤销与重做仍需读取还原后的状态。
   ws.on("history", change => {
     if (!current || (change.switchedDoc && current.keepOnDocChange)) return;
+    // 导出设置不属于修图历史。允许面板只刷新依赖图像的统计，不丢表单。
+    if (!change.switchedDoc && current.onHistory) return current.onHistory();
     openPanel(current.key, true);
   });
 

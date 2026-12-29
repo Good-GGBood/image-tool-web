@@ -161,7 +161,8 @@ export function barcodePanel(ws) {
 
       /** 条高按短边百分比换算，至少 8px，保证导出时有条可看 */
       function metrics(code, w, h) {
-        const short = Math.min(w, h);
+        // 单独出码不依赖底图或预览缩放。三处共用同一基准。
+        const short = opts.spot === "none" ? 800 : Math.min(w, h);
         const bar = opts.spot === "none"
           ? Math.max(24, Math.round(short * (opts.height / 100)))
           : Math.max(8, Math.round(short * (opts.height / 100)));
@@ -212,7 +213,7 @@ export function barcodePanel(ws) {
         const rows = [
           statRow("原尺寸", `${src.width} × ${src.height}`),
           statRow("条码", describe(box.code)),
-          statRow("贴上去多大", `${m.size.width} × ${m.size.height}px`),
+          statRow(opts.spot === "none" ? "输出尺寸" : "贴上去多大", `${m.size.width} × ${m.size.height}px`),
           statRow("一格", `${m.module}px · 静区 ${m.quiet} 格`),
         ];
         if (m.module < 2) {
@@ -288,9 +289,7 @@ export function barcodePanel(ws) {
           const src = opts.spot === "none" ? null : currentCanvas(ws);
           const w = src ? src.width : 0;
           const h = src ? src.height : 0;
-          const m = src
-            ? metrics(code, w, h)
-            : metrics(code, 1200, 800);
+          const m = metrics(code, w, h);
           const outW = src ? w : m.size.width;
           const outH = src ? h : m.size.height;
           const canvas = makeCanvas(outW, outH);
@@ -312,9 +311,10 @@ export function barcodePanel(ws) {
             dark: opts.dark,
             light: src ? opts.light : null,
           });
-          const blob = await encodeCanvas(canvas, { format: fmt, quality: opts.quality });
           const base = stripExt(baseName(ws.doc.file?.name || "image")) || "image";
-          download(blob, `${base}-barcode.${EXT[fmt]}`);
+          const filename = `${base}-barcode.${EXT[fmt]}`;
+          const blob = await encodeCanvas(canvas, { format: fmt, quality: opts.quality });
+          download(blob, filename);
           ws.status.done(`已导出 ${outW} × ${outH} · ${formatBytes(blob.size)}`);
         } catch (err) {
           ws.toast(`导出失败：${err.message}`, { type: "error" });

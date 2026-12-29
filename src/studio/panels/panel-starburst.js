@@ -303,10 +303,8 @@ export function starburstPanel(ws) {
           ),
           group(
             "芒",
-            amount.input,
-            amount.out,
-            length.input,
-            length.out,
+            field("星芒强度", amount.input, amount.out),
+            field("星芒长度", length.input, length.out),
             hint("长度按短边折算，所以横图竖图看起来一样长。长度归零等于不出芒，只剩原来的光点。"),
           ),
           group(

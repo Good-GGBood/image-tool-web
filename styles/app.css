@@ -378,6 +378,7 @@ input[type="range"]:disabled { cursor: not-allowed; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
 .toasts {
+  pointer-events: none;
   position: fixed;
   right: 18px;
   bottom: 18px;

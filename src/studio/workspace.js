@@ -181,7 +181,7 @@ export function createWorkspace(host) {
         ws.setPanel(def.title, def.desc, ...built.nodes);
         ws.setToolLabel(def.title);
         ws.setStepLabel(def.title);
-        return { dispose, keepOnDocChange: built.keepOnDocChange };
+        return { dispose, keepOnDocChange: built.keepOnDocChange, onHistory: built.onHistory };
       } catch (error) {
         dispose();
         throw error;
@@ -502,6 +502,7 @@ export function createWorkspace(host) {
       sketch: { ...ws.sketch },
       lineart: { ...ws.lineart },
       ndgrad: { ...ws.ndgrad },
+      aberration: { ...ws.aberration },
       ripple: { ...ws.ripple },
       texture: { ...ws.texture },
       speedline: { ...ws.speedline },
@@ -922,7 +923,7 @@ export function createWorkspace(host) {
     if (key !== "z" && key !== "y") return;
     // 输入框里让浏览器自己处理：名字框、目标体积框都是要靠撤销改错字的
     const tag = e.target?.tagName;
-    if (tag === "INPUT" || tag === "TEXTAREA" || e.target?.isContentEditable) return;
+    if ((tag === "INPUT" && e.target.type !== "range") || tag === "TEXTAREA" || e.target?.isContentEditable) return;
     const redo = key === "y" || e.shiftKey;
     if (redo ? ws.redo() : ws.undo()) e.preventDefault();
     else if (history.canUndo() || history.canRedo()) e.preventDefault();
@@ -1375,6 +1376,7 @@ export function effectOptsOf(ws, opts, over = {}) {
     sketch: pick("sketch", ws.sketch),
     lineart: pick("lineart", ws.lineart),
     ndgrad: pick("ndgrad", ws.ndgrad),
+    aberration: pick("aberration", ws.aberration),
     ripple: pick("ripple", ws.ripple),
     texture: pick("texture", ws.texture),
     speedline: pick("speedline", ws.speedline),

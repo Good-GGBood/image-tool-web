@@ -15,9 +15,10 @@ import {
   byteLengthOf,
   capacityOf,
   extract,
-  isIdentity,
+  MAX_TEXT_BYTES,
   normalize,
 } from "../../core/stegano.js";
+import { outputSize } from "../../core/transform.js";
 import { encodeCanvas } from "../../core/encode.js";
 import { baseName, formatBytes, stripExt } from "../../core/format.js";
 import { currentCanvas, download } from "../workspace.js";
@@ -26,7 +27,7 @@ import { field, group, formatSeg, slider, primaryBtn, ghostBtn, statRow, hint } 
 const EXT = { jpeg: "jpg", png: "png", webp: "webp" };
 
 const WHY = {
-  empty: "这张图太小了，连头部都放不下",
+  empty: "不透明像素太少，无法读取盲水印",
   nomagic: "没读到标记：走位号不对，或者这张图本来就没藏过字",
   short: "长度对不上，图被裁过或压过",
   badcrc: "校验不过：这条位被改过",
@@ -51,6 +52,7 @@ export function steganoPanel(ws) {
       const note = hint("");
       // 载进来的原图里能读出什么（与输入框里的字无关）
       let found = "";
+      let sourceCapacity = null;
 
       const text = el("input", {
         type: "text",
@@ -65,7 +67,7 @@ export function steganoPanel(ws) {
       const planes = slider({
         min: MIN_PLANES, max: MAX_PLANES, step: 1, value: st.planes,
         format: (v) => `${v} 位${v === 1 ? "（最隐蔽）" : v === 3 ? "（最抗造，会看出噪点）" : "（折中）"}`,
-        onInput: (v) => { st.planes = v; apply(); },
+        onInput: (v) => { st.planes = v; probe(); apply(); },
       });
 
       const seed = slider({
@@ -92,7 +94,7 @@ export function steganoPanel(ws) {
         const lossy = fmt.value !== "png";
         note.textContent = lossy
           ? "有损格式会把最低位重算掉，藏进去的字读不回来 —— 真要带走请用 PNG。"
-          : "PNG 无损：这几位一个都不会变。发到聊天软件里被压过一遍就没了。";
+          : "PNG 只在全不透明像素中写入。裁剪、缩放或二次压缩可能使水印失效。";
         note.classList.toggle("is-warn", lossy);
       }
 
@@ -109,18 +111,19 @@ export function steganoPanel(ws) {
 
       function probe() {
         found = "";
+        sourceCapacity = null;
         if (!ws.doc) return;
         try {
           const { w, h, img } = rawOf();
           const res = extract(img.data, w, h, normalize(st));
+          sourceCapacity = res.capacity;
           if (res.status === "ok") found = res.text;
         } catch { /* 读不出来就当没有 */ }
       }
 
       function syncInfo() {
-        const w = ws.doc?.width ?? 0;
-        const h = ws.doc?.height ?? 0;
-        const cap = w && h ? capacityOf(w, h, st.planes) : 0;
+        const { width: w, height: h } = ws.doc ? outputSize(ws.state) : { width: 0, height: 0 };
+        const cap = Math.min(MAX_TEXT_BYTES, capacityOf(w, h, st.planes));
         const used = byteLengthOf(st.text);
         if (!ws.doc) {
           info.replaceChildren(statRow("提示", "先选一张图片"));
@@ -130,8 +133,9 @@ export function steganoPanel(ws) {
         info.replaceChildren(
           statRow("要写进去", used ? `${used} 字节` : "还没写，导出就是原样"),
           statRow("这张图里读到", found || "没有（或走位号不对）"),
-          statRow("容量", `${cap} 字节（${w} × ${h} · ${st.planes} 个位平面）`),
-          statRow("占了多少", cap ? pctText(used, cap) : "—"),
+          statRow("原图可写", sourceCapacity == null ? "未测得" : `${sourceCapacity} 字节`),
+          statRow("输出上限", `${cap} 字节（按全不透明计算）`),
+          statRow("上限占用", used > cap ? "文字过长，请缩短" : cap ? pctText(used, cap) : "—"),
           statRow("输出尺寸", `${w} × ${h}`),
         );
         saveBtn.disabled = used > cap;
@@ -160,9 +164,10 @@ export function steganoPanel(ws) {
         saveBtn.textContent = "正在导出…";
         try {
           const canvas = currentCanvas(ws);
-          const blob = await encodeCanvas(canvas, { format: fmt.value, quality: 0.92 });
           const base = stripExt(baseName(ws.doc.file?.name || "image")) || "image";
-          download(blob, `${base}-stegano.${EXT[fmt.value] ?? "png"}`);
+          const format = fmt.value;
+          const blob = await encodeCanvas(canvas, { format, quality: 0.92 });
+          download(blob, `${base}-stegano.${EXT[format]}`);
           ws.toast(`已导出 ${formatBytes(blob.size)}`, { type: "success", ttl: 3000 });
         } catch (err) {
           ws.toast(String(err.message || err), { type: "error", ttl: 5000 });

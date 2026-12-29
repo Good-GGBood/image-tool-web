@@ -196,23 +196,31 @@ export function compressPanel(ws) {
 
 /* ---------------- 转换 ---------------- */
 
+// 临时参数按图片隔离，移出列表后无需另外清理，也不进入撤销栈或本机存档。
+const conversionDrafts = new WeakMap();
+
 export function convertPanel(ws) {
   return {
     title: "转换",
     desc: "换格式。透明通道由浏览器自己处理。",
     build() {
-      const opts = { format: "webp", quality: 0.9 };
+      const opts = conversionDrafts.get(ws.doc) ?? { format: "webp", quality: 0.9, name: "" };
+      if (ws.doc) conversionDrafts.set(ws.doc, opts);
       const stats = el("div.stats");
       const exif = createExifPanel();
 
       const q = slider({
-        min: 30, max: 95, value: 90,
+        min: 30, max: 95, value: Math.round(opts.quality * 100),
         format: (v) => `${v}%`,
         onInput: (v) => { opts.quality = v / 100; est.schedule(); },
       });
       const qualityField = field("质量", q.input, q.out);
 
-      const nameInput = el("input", { type: "text", placeholder: "留空则沿用原文件名" });
+      qualityField.hidden = opts.format === "png" || opts.format === "gif";
+      const nameInput = el("input", {
+        type: "text", placeholder: "留空则沿用原文件名", value: opts.name,
+        oninput: () => { opts.name = nameInput.value; },
+      });
 
       const fmtSeg = formatSeg(ALL, opts.format, (f) => {
         opts.format = f;
@@ -224,7 +232,9 @@ export function convertPanel(ws) {
 
       const exportBtn = primaryBtn("转换并下载", () => {
         const custom = (nameInput.value || "").trim().replace(/[\\/:*?"<>|]/g, "_");
-        const base = custom || stripExt(baseName(ws.doc?.file?.name || "image"));
+        // 只换图片后缀，保留「旅行.2026.12」这样的主文件名。
+        const stem = custom.replace(/(?:\.(?:jpe?g|png|webp|avif|gif|bmp|tiff?|heic|heif|svg|ico|apng))+$/i, "");
+        const base = stem || stripExt(baseName(ws.doc?.file?.name || "image")) || "image";
         ws.export({
           format: opts.format,
           quality: opts.quality,

@@ -279,10 +279,8 @@ export function deglarePanel(ws) {
           ),
           group(
             "什么算反光",
-            thresholdSlider.input,
-            thresholdSlider.out,
-            satSlider.input,
-            satSlider.out,
+            field("最低亮度", thresholdSlider.input, thresholdSlider.out),
+            field("最高饱和度", satSlider.input, satSlider.out),
             hint("两个条件要同时成立才算反光：亮过这个级数，并且饱和度低于这个比例。只认亮度会把灯和白衣一起吃掉，只认低饱和会把整幅灰调子都算进去。"),
           ),
           group(

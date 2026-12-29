@@ -542,6 +542,7 @@ export function topdfPanel(ws) {
 
       return {
         keepOnDocChange: true,
+        onHistory: changed,
         nodes: [
           source.node,
           group("页面", range.node),
@@ -603,6 +604,7 @@ export function batchPanel(ws) {
 
       return {
         keepOnDocChange: true,
+        onHistory() { batch.cancel(); refresh(); },
         nodes: [
           source.node,
           group("输出格式", fmtSeg, qualityField),

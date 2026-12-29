@@ -5,6 +5,8 @@
 export function pageRange(value, count, kind = "页码", current = -1) {
   if (!Number.isSafeInteger(count) || count < 0) throw new RangeError("图片数量无效");
   const text = String(value ?? "").normalize("NFKC").trim();
+  // 不能用 input.maxLength：粘贴会静默截断，剩下的前缀可能仍是合法范围。
+  if (text.length > 8192) throw new RangeError(kind + "超过 8192 个字符，请用 1-100 这样的范围简写");
   if (!text || text === "全部") return Array.from({ length: count }, (_, i) => i);
   // 快捷范围保留为短指令，换图、排序、追加后按最新列表重新计算。
   if (!count) throw new RangeError("请先导入图片");

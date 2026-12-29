@@ -237,7 +237,7 @@ export function colortoalphaPanel(ws) {
             qualityField,
             saveBtn,
             resetBtn,
-            hint("要透明就别选 JPEG —— 它没有透明通道，清掉的地方会变成黑的。"),
+            hint("JPG 会把透明区域填成白色。如需保留透明，请选 PNG 或 WebP。"),
           ),
         ],
         dispose() {

@@ -92,18 +92,28 @@ function gcd(a, b) {
  * 步长与 total 互质时 `(start + j * step) % total` 恰好遍历全部下标；不互质就在小圈子里
  * 打转，剩下的像素永远轮不到 —— 容量看着够，实际写不满。
  */
-export function walkOf(total, seed) {
-  const order = new Int32Array(Math.max(0, total));
+export function walkOf(total, seed, data = null, limit = total) {
+  const order = new Int32Array(Math.max(0, Math.min(limit, total)));
   if (total <= 0) return order;
   const s = Math.round(num(seed, DEFAULT.seed));
   let step = 1 + (((s % total) + total) % total);
   while (gcd(step, total) !== 1) step += 1;
   let at = ((s % total) + total) % total;
-  for (let j = 0; j < total; j++) {
-    order[j] = at;
+  let used = 0;
+  for (let j = 0; j < total && used < order.length; j++) {
+    // Canvas 预乘透明度会舍入 RGB。只用全不透明像素，跳过的点不改变后续步长。
+    if (!data || data[at * 4 + 3] === 255) order[used++] = at;
     at = (at + step) % total;
   }
-  return order;
+  return order.subarray(0, used);
+}
+
+// 长度字段只有 16 位，大图也不必为每一个像素分配索引。
+function slots(data, pixels, { planes, seed }) {
+  const limit = Math.ceil((HEADER_BITS + MAX_TEXT_BYTES * 8) / (3 * planes));
+  const order = walkOf(pixels, seed, data, limit);
+  const capacity = Math.min(MAX_TEXT_BYTES, capacityOf(order.length, 1, planes));
+  return { order, capacity };
 }
 
 function headerBits(length, crc) {
@@ -141,7 +151,7 @@ function getBit(data, index, plane) {
  */
 export function embed(data, width, height, opts) {
   const o = normalize(opts);
-  const capacity = capacityOf(width, height, o.planes);
+  const { order, capacity } = slots(data, width * height, o);
   if (!o.text) return { ok: false, status: "empty", capacity, used: 0, pixels: 0 };
   const bytes = ENCODER.encode(o.text);
   if (bytes.length > MAX_TEXT_BYTES) return { ok: false, status: "toolong", capacity, used: bytes.length, pixels: 0 };
@@ -150,8 +160,6 @@ export function embed(data, width, height, opts) {
   const head = headerBits(bytes.length, checksum(bytes));
   const per = 3 * o.planes;
   const count = Math.ceil((HEADER_BITS + bytes.length * 8) / per);
-  // 走位按**像素总数**铺，不按这次用到的像素数 —— 读的时候长度还未知，两边必须一开始就同源。
-  const order = walkOf(width * height, o.seed);
 
   let slot = 0;
   for (let i = 0; i < HEADER_BITS; i++) {
@@ -175,12 +183,21 @@ export function embed(data, width, height, opts) {
  */
 export function extract(data, width, height, opts) {
   const o = normalize(opts);
-  const capacity = capacityOf(width, height, o.planes);
   const pixels = width * height;
-  if (pixels < 1 || capacity < 1) return { status: "empty", text: "", length: 0, capacity };
+  const current = slots(data, pixels, o);
+  const result = readSlots(data, o, current);
+  if (result.status === "ok") return result;
+  // 兼容旧版：带透明区的旧图也有可能恰好保留了全部位。校验通过才接受。
+  const legacy = slots(null, pixels, o);
+  if (current.order.some((v, i) => legacy.order[i] !== v) || current.order.length !== legacy.order.length) {
+    const old = readSlots(data, o, legacy);
+    if (old.status === "ok") return { ...old, capacity: current.capacity };
+  }
+  return result;
+}
 
-  // 走位从像素总数铺，与 embed 同源 —— 不需要先知道长度，头部和正文都在同一套位置上。
-  const order = walkOf(pixels, o.seed);
+function readSlots(data, o, { order, capacity }) {
+  if (capacity < 1) return { status: "empty", text: "", length: 0, capacity };
   const head = new Uint8Array(HEADER_BITS);
   for (let slot = 0; slot < HEADER_BITS; slot++) {
     head[slot] = getBit(data, slotAt(slot, order, o.planes), Math.floor(slot / 3) % o.planes);

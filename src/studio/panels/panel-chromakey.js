@@ -281,7 +281,7 @@ export function chromakeyPanel(ws) {
             hint("幕布会把绿光反到主体边上形成绿边，压溢色只按「有多像幕布」加权，不会把草地一起洗灰。收缩是把留白再削一圈，代价是主体边缘变薄。"),
           ),
           group("预览", head, info),
-          group("输出", field("格式", formatBox), qualityField, saveBtn, resetBtn, hint("要透明就别选 JPEG —— 它没有透明通道，抠掉的地方会变成黑的。")),
+          group("输出", field("格式", formatBox), qualityField, saveBtn, resetBtn, hint("JPG 会把透明区域填成白色。如需保留透明，请选 PNG 或 WebP。")),
         ],
         dispose() {
           offLoad();

@@ -56,7 +56,7 @@ export function seamPanel(ws) {
         format: (v) => `${v}%`,
         onInput: (v) => { opts.quality = v / 100; },
       });
-      const qualityField = el("div", {}, q.input, q.out);
+      const qualityField = field("质量", q.input, q.out);
 
       const goBtn = primaryBtn("按内容缩一遍", () => run());
       const resetBtn = ghostBtn("回到原尺寸", () => {

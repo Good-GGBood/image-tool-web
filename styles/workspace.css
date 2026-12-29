@@ -637,6 +637,23 @@ button.batch-row { width: 100%; align-items: stretch; flex-direction: column; te
   .side-heading { min-height: 42px; }
 }
 
+/* 小屏上把通知放在预览区，避免遮住底部导出按钮。 */
+@media (max-width: 960px) {
+  .toasts { top: calc(var(--top, 58px) + 8px); bottom: auto; }
+}
+/* 短竖屏需容纳吸顶标题、输入框和下载栏；横屏依旧使用左右分栏。 */
+@media (max-width: 760px) and (max-height: 490px) and (orientation: portrait) {
+  .workspace:not(.is-home).has-doc {
+    grid-template-rows: minmax(0,1fr) auto auto minmax(0, max(184px, 54%));
+  }
+  .workspace.wide-settings:not(.is-home).has-doc {
+    grid-template-rows: minmax(0,1fr) auto auto minmax(0, max(184px, 64%));
+  }
+  #app { --top: 48px; }
+  .side-heading { min-height: 42px; }
+  .status-line { padding-block: 0; }
+}
+
 /* 设置区宽度可变，按底栏本身的宽度调整信息密度，而非按整个窗口判断。 */
 @container status (max-width: 690px) {
   .sb-item:nth-child(2), .sb-item:nth-child(3) { display: none; }

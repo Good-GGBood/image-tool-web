@@ -275,10 +275,8 @@ export function descratchPanel(ws) {
           ),
           group(
             "多宽多长",
-            widthSlider.input,
-            widthSlider.out,
-            lengthSlider.input,
-            lengthSlider.out,
+            field("最大划痕宽度", widthSlider.input, widthSlider.out),
+            field("最短划痕长度", lengthSlider.input, lengthSlider.out),
             hint("宽度是划痕最多几像素宽 —— 划痕都是细的，再宽就是别的东西，用「修补」更合适。长度决定一根线要连续多长才算，短的那是细节不是划痕。"),
           ),
           group(

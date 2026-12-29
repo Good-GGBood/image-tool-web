@@ -149,11 +149,8 @@ export function lumamaskPanel(ws) {
         PRESETS.map((p) => [p.key, p.label]),
         matchPreset(),
         (key) => {
-          Object.assign(lm, presetOf(key));
-          syncSliders();
-          presetBox.set(key);
-          syncInfo();
-          ws.render();
+          Object.assign(lm, presetOf(key, 100));
+          refresh();
         },
       );
 
@@ -176,17 +173,10 @@ export function lumamaskPanel(ws) {
       qualityField.hidden = opts.format === "png";
 
       function matchPreset() {
-        const hit = PRESETS.find(
-          (p) =>
-            Math.abs(p.center - lm.center) < 0.5 &&
-            Math.abs(p.width - lm.width) < 0.5 &&
-            Math.abs(p.feather - lm.feather) < 0.5 &&
-            Math.abs(p.invert - lm.invert) < 0.5 &&
-            Math.abs(p.exposure - lm.exposure) < 0.5 &&
-            Math.abs(p.contrast - lm.contrast) < 0.5 &&
-            Math.abs(p.saturation - lm.saturation) < 0.5 &&
-            Math.abs(p.warmth - lm.warmth) < 0.5,
-        );
+        const hit = PRESETS.find(({ key }) => {
+          const preset = presetOf(key, 100);
+          return Object.keys(preset).every(k => preset[k] === lm[k]);
+        });
         return hit ? hit.key : null;
       }
 
@@ -367,9 +357,10 @@ export function lumamaskPanel(ws) {
         ws.status.show("正在渲染…");
         try {
           const src = currentCanvas(ws);
-          const blob = await encodeCanvas(src, { format: opts.format, quality: opts.quality });
           const base = stripExt(baseName(ws.doc.file?.name || "image")) || "image";
-          download(blob, `${base}-lumamask.${EXT[opts.format] || "jpg"}`);
+          const filename = `${base}-lumamask.${EXT[opts.format] || "jpg"}`;
+          const blob = await encodeCanvas(src, { format: opts.format, quality: opts.quality });
+          download(blob, filename);
           ws.status.done(`已导出 ${src.width} × ${src.height} · ${formatBytes(blob.size)}`);
         } catch (err) {
           ws.toast(`导出失败：${err.message}`, { type: "error" });

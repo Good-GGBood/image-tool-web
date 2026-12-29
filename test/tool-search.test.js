@@ -50,3 +50,11 @@ test("只用标题命中位置高亮，别名、命令和分组不会错标标�
   const results = search("图", 4);
   assert.equal(new Set(results.map(r => r.item.cmd)).size, 4);
 });
+
+test("按常见的操作说法直接找到对应工具", () => {
+  for (const [q, cmd] of Object.entries({
+    "图片裁剪": "crop", "裁剪图片": "crop", "图片加水印": "watermark", "去除背景": "cutout",
+    "转成PDF": "topdf", "转换成PNG": "convert", "转成 jpg": "convert", "调整大小": "resize",
+    "清除元数据": "metastrip", "查看图片信息": "info",
+  })) assert.equal(top(q), cmd, q);
+});

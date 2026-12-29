@@ -269,3 +269,32 @@ test("MAGIC 与头部长度常量自洽", () => {
   assert.equal(MAGIC, 0x494d4731);
   assert.equal(HEADER_BITS, 32 + 16 + 32);
 });
+
+test("透明和半透明像素不写入，Canvas 舍入后仍能读回", () => {
+  for (const planes of [1, 2, 3]) {
+    const d = textured(64, 32);
+    for (let i = 3; i < d.length; i += 8) d[i] = i % 16 === 3 ? 0 : 127;
+    const before = d.slice();
+    const opts = { text: "签名 Studio 2026", planes, seed: 7 };
+    const res = embed(d, 64, 32, opts);
+    assert.equal(res.capacity, capacityOf(32, 32, planes));
+    assert.ok(res.ok);
+    for (let i = 0; i < d.length; i += 8) {
+      assert.deepEqual(d.subarray(i, i + 4), before.subarray(i, i + 4));
+      d.fill(0, i, i + 3);
+    }
+    assert.equal(extract(d, 64, 32, opts).text, opts.text);
+  }
+});
+
+test("不透明像素不足时不写半截，旧版已写入的位仍可读", () => {
+  const d = textured(40, 40);
+  d.fill(0, 16);
+  const before = d.slice();
+  assert.equal(embed(d, 40, 40, { text: "x" }).status, "over");
+  assert.deepEqual(d, before);
+  const old = textured(40, 40);
+  embed(old, 40, 40, { text: "old" });
+  old[DEFAULT.seed * 4 + 3] = 220;
+  assert.equal(extract(old, 40, 40, {}).text, "old");
+});

@@ -72,9 +72,11 @@ export function isIdentity(opts) {
   return o.exposure === 0 && o.contrast === 0 && o.saturation === 0 && o.warmth === 0;
 }
 
-export function presetOf(key) {
+// 参数模板本身不启用效果；在面板主动点选时才应用强度。
+export function presetOf(key, amount = 0) {
   const hit = PRESETS.find((p) => p.key === key);
-  return { ...DEFAULT, ...(hit ? hit.rest : {}) };
+  if (!hit || hit.key === "none") return { ...DEFAULT };
+  return normalize({ ...DEFAULT, ...hit.rest, amount });
 }
 
 /**

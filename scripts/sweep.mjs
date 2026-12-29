@@ -55,6 +55,13 @@ try {
             failed.push({ cmd, title });
           }
           if (!b.querySelector("svg")) failed.push({ cmd, error: "missing icon" });
+          for (const input of side.querySelectorAll('input[type="range"]')) {
+            if (!input.getClientRects().length) continue;
+            if (!input.labels.length && !input.getAttribute("aria-label")?.trim() &&
+                !input.getAttribute("aria-labelledby") && !input.title) {
+              failed.push({ cmd, error: "滑杆缺少可访问名称" });
+            }
+          }
           const broken = side.innerText.match(/\[object Object\]|\b(?:NaN|undefined|Infinity)\b/);
           if (broken) failed.push({ cmd, error: "面板含无效文本 " + broken[0] });
           if (side.scrollWidth > side.clientWidth + 2) failed.push({ cmd, error: "panel overflow" });

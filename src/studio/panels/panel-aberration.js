@@ -35,7 +35,7 @@ export function aberrationPanel(ws) {
 
       const amount = slider({
         min: -MAX_AMOUNT, max: MAX_AMOUNT, value: DEFAULT.amount, format: fmtAmount,
-        onInput: (v) => { ws.aberration.amount = v; apply(); },
+        onInput: (v) => { ws.aberration.amount = v; syncAll(); },
       });
 
       const presetBox = chips(
@@ -69,13 +69,6 @@ export function aberrationPanel(ws) {
         Object.assign(ws.aberration, DEFAULT);
         syncAll();
       });
-
-      function apply() {
-        syncSliders();
-        ws.render();
-        syncPresets();
-        syncInfo();
-      }
 
       function syncAll() {
         syncSliders();
@@ -126,6 +119,8 @@ export function aberrationPanel(ws) {
         syncAll();
       }
 
+      syncSliders();
+      syncPresets();
       syncInfo();
       const offLoad = ws.on("load", onFs);
       const offSelect = ws.on("select", onFs);

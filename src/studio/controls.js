@@ -14,6 +14,11 @@ export function field(label, control, valueNode = null) {
 }
 
 export function group(title, ...nodes) {
+  // 只有一个独立滑杆时，分组标题就是它在界面上的标签。
+  const ranges = nodes.filter(n => n?.matches?.('input[type="range"]'));
+  if (ranges.length === 1 && !ranges[0].matches("[aria-label], [aria-labelledby]")) {
+    ranges[0].setAttribute("aria-label", title);
+  }
   return el("div.pgroup", {},
     el("h3.pgroup-title", { text: title }),
     ...nodes,
