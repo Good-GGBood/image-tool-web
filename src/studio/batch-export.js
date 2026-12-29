@@ -40,7 +40,9 @@ export function batchExport(ws, { opts, target, canApply, range }) {
   );
   const example = hint("");
   example.classList.add("batch-example");
-  const edge = el("input", { type: "number", min: 1, step: 1, placeholder: "留空保持原尺寸" });
+  const edge = el("input", {
+    type: "number", min: 1, step: 1, placeholder: "留空保持原尺寸", oninput: () => job.cancel(),
+  });
   const settings = group("输出文件",
     !apply && field("最大边长（像素）", edge),
     field("统一编号前缀", prefix), options, example,
@@ -126,5 +128,5 @@ export function batchExport(ws, { opts, target, canApply, range }) {
     },
   });
   job.progress.classList.add("batch-progress");
-  return { ...job, settings, previewName, refreshSelection };
+  return { ...job, settings, refreshSelection, formatChanged: rename };
 }

@@ -190,6 +190,26 @@ try {
     };
   });
   const idleTitle = await downloadButton.textContent();
+  // 原生编码还没返回时改参数：旧 ZIP 不能按已失效的设置下发。
+  async function changeDuringExport(change) {
+    await downloadButton.click();
+    await page.waitForFunction(() => window.delayed.length === 1);
+    await change();
+    assert.equal(await downloadButton.textContent(), idleTitle, "修改输出参数必须立即取消上一批");
+    await side.getByText(/已取消，未下载/).waitFor();
+    await page.evaluate(() => window.delayed.pop()());
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)));
+    assert.equal(downloads, 0);
+  }
+  const edge = side.getByLabel("最大边长（像素）");
+  await changeDuringExport(() => edge.fill("32"));
+  await edge.fill("48");
+  await changeDuringExport(() => target.fill(""));
+  await changeDuringExport(() => act("WebP"));
+  await changeDuringExport(() => side.getByRole("slider").press("ArrowRight"));
+  await act("PNG");
+  await target.fill("1 B");
+  console.log("中途修改边长、目标体积、格式和质量均取消旧 ZIP");
   await downloadButton.click();
   await page.waitForFunction(() => window.delayed.length === 1);
   await downloadButton.click();

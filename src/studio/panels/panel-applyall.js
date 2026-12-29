@@ -40,19 +40,21 @@ export function applyAllPanel(ws) {
         format: (v) => `${v}%`,
         onInput: (v) => {
           opts.quality = v / 100;
+          batch.cancel();
         },
       });
       const qualityField = field("质量", q.input, q.out);
       fmtHolder.append(
         formatSeg(["png", "jpeg", "webp", "avif"], opts.format, (f) => {
+          if (opts.format === f) return;
           opts.format = f;
           qualityField.hidden = f === "png";
           target.sync();
-          batch.previewName();
+          batch.formatChanged();
         }),
       );
 
-      const target = targetSizeControl(opts, q.input);
+      const target = targetSizeControl(opts, q.input, () => batch.cancel());
 
       function refresh() {
         const docs = batch.refreshSelection();

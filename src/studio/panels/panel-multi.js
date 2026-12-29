@@ -548,16 +548,20 @@ export function batchPanel(ws) {
       const range = pagePicker("按列表从 1 开始计数。", () => { batch.cancel(); refresh(); }, "图片序号");
       const info = el("div.stats");
       const fmtSeg = formatSeg(IMG_FORMATS, opts.format, (f) => {
+        if (opts.format === f) return;
         opts.format = f;
         qualityField.hidden = f === "png" || f === "gif";
         target.sync();
-        batch.previewName();
+        batch.formatChanged();
       });
 
-      const q = slider({ min: 30, max: 95, value: 80, format: (v) => `${v}%`, onInput: (v) => { opts.quality = v / 100; } });
+      const q = slider({
+        min: 30, max: 95, value: 80, format: (v) => v + "%",
+        onInput: (v) => { opts.quality = v / 100; batch.cancel(); },
+      });
       const qualityField = field("质量", q.input, q.out);
 
-      const target = targetSizeControl(opts, q.input);
+      const target = targetSizeControl(opts, q.input, () => batch.cancel());
 
       function refresh() {
         source.sync();
