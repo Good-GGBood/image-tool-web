@@ -1,6 +1,7 @@
-// 在生产预览服务器上执行 node scripts/offline-check.mjs 5261 [/image-tool-web/]
+// 在生产预览服务器上执行 node scripts/offline-check.mjs 5261 [/image-tool-web/] [构建目录]
 import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { launchBrowser, studioUrl } from "./browser.mjs";
 
 const root = new URL(process.argv[3] || "/", studioUrl());
@@ -37,7 +38,8 @@ try {
   assert.ok(!snapshot.cacheNames.includes(prefix + "old"));
   assert.equal(snapshot.cacheNames.includes("imgtool-v11"), root.pathname !== "/");
   assert.ok([...snapshot.launch, ...snapshot.urls].every(url => url.startsWith(root.href)));
-  const assets = (await readdir("dist/assets")).filter(file => !file.endsWith(".map"));
+  const assets = (await readdir(join(process.argv[4] || "dist", "assets"))).filter(file => !file.endsWith(".map"));
+  assert.ok(assets.length > 0, "缺少可供核对的构建资源");
   assert.deepEqual(assets.filter(file => !snapshot.urls.includes(root.href + "assets/" + file)), []);
   console.log(root.pathname, "已缓存全部", assets.length, "个构建资源");
 

@@ -15,7 +15,11 @@ export function launchBrowser() {
   if (!executablePath || !existsSync(executablePath)) {
     throw new Error("请设置 CHROME_PATH 指向 Chrome 可执行文件，或运行 npx playwright-core install chromium。");
   }
-  return chromium.launch({ executablePath, headless: true });
+  const args = ["--mute-audio", "--disable-background-networking", "--disable-component-update"];
+  if (process.env.IMAGE_TOOL_LOW_RESOURCE === "1") {
+    args.push("--disable-gpu", "--renderer-process-limit=2");
+  }
+  return chromium.launch({ executablePath, headless: true, args });
 }
 
 export function studioUrl() {

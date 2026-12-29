@@ -38,6 +38,10 @@ npm run dev
 
 ## 测试和构建
 
+安装依赖并准备好本机 Chrome 或 Chromium 后，运行 `npm run check:all` 可串行执行单元测试、生产版浏览器检查和两种部署路径的离线验证。它会自动关闭本地服务、清理临时构建，保留已有的 `dist/`。只检查相关功能时可用 `npm run check:all -- layout metadata`。详见[验证改动](CONTRIBUTING.md#验证改动)。
+
+分别运行单元测试、生成部署文件和预览站点可用以下命令。
+
 ```sh
 npm test
 npm run build

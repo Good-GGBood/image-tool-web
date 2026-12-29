@@ -62,7 +62,7 @@ export default defineConfig({
     port: 5173,
     watch: {
       // 编辑器原子写会生成 *.tmpdir/*.tmp，chokidar 在 Windows 上监听到就被删，直接崩掉。
-      ignored: (p) => /\.tmpdir[\\/]|\.tmp$/.test(p),
+      ignored: (p) => /\.tmpdir[\\/]|\.tmp$|[\\/]\.image-check-[^\\/]+/.test(p),
     },
   },
   build: {

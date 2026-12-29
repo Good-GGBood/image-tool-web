@@ -2,6 +2,19 @@
 
 这一轮从 [06e646f](https://github.com/Good-GGBood/image-tool-web/commit/06e646f8241dc4b9af4b2e971678ec4d833c5011) 继续，包含主分支上已合并的缩略图复用、取消导入和单图导出重试改进。[上一轮更新说明](IMPROVEMENTS.md) 记录了基础功能、部署和回退方法。
 
+## 一条命令运行检查
+
+推荐使用 Node.js 24，在项目根目录执行 `npm ci`。无头测试优先使用本机 Chrome 或 Chromium。浏览器路径不在默认位置时，可用环境变量 `CHROME_PATH` 指向可执行文件。
+
+| 命令 | 用途 |
+| --- | --- |
+| `npm run check:all` | 依次执行单元测试、子路径离线验证和根路径各组浏览器测试 |
+| `npm run check:all -- --list` | 查看全部组名 |
+| `npm run check:all -- export layout metadata` | 只构建一次根路径生产版，检查导出、版式和元数据 |
+| `npm run check:all -- subpath offline` | 单独验证项目子路径和站点根路径的离线启动 |
+
+命令会在本机回环地址选择临时端口，构建输出与已有 `dist/` 分开存放。组内断言失败会退出并回收临时服务及文件。生成部署用产物仍需执行 `npm run build`。可单独运行各组的原有命令，详见[贡献指南](../CONTRIBUTING.md#验证改动)。
+
 ## 批量导出每张图自己的编辑结果
 
 进入「批量处理」，先在「图片来源」中选择要输出的内容。列表里有打码框时默认选择「各自编辑」。选择「列表原图」时会提示可能导出打码之前的图片。切换来源会取消正在执行的任务。
