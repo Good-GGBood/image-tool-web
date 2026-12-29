@@ -5,7 +5,8 @@ import { el } from "../../ui/dom.js";
 import { formatBytes, stripExt, baseName } from "../../core/format.js";
 import { inspectFile, ORIENTATION } from "../../core/exif.js";
 import { download } from "../workspace.js";
-import { group, primaryBtn, hint } from "../controls.js";
+import { readPrintDpi } from "../../core/print-dpi.js";
+import { field, group, primaryBtn, hint } from "../controls.js";
 
 /** "31, 13, 4321/100" → 31.2237（度分秒拆成十进制度，好认得多） */
 function dms(value) {
@@ -32,7 +33,7 @@ function gpsText(info) {
 export function infoPanel(ws) {
   return {
     title: "信息",
-    desc: "查看原文件尺寸、体积和 JPEG 的 EXIF 字段，可单独移除 EXIF。",
+    desc: "查看原图尺寸、体积和打印分辨率，可试算冲印尺寸或单独移除 JPEG 的 EXIF。",
     build() {
       const basic = el("div.stats");
       const exifBody = el("div", {});
@@ -52,7 +53,7 @@ export function infoPanel(ws) {
         exifBody.replaceChildren();
 
         if (!info.isJpeg) {
-          exifBody.append(el("div.hint", { text: "本工具只检查 JPEG 文件头。其他格式也可能带有元数据。" }));
+          exifBody.append(el("div.hint", { text: "此处只列出 JPEG 的 EXIF。其他格式也可能带有元数据。" }));
           return;
         }
         if (!info.hasExif) {
@@ -89,6 +90,53 @@ export function infoPanel(ws) {
         }
       }
 
+      const trial = el("input", {
+        type: "number", min: 1, max: 65535, step: "any", placeholder: "留空使用文件记录", oninput: printSize,
+      });
+      const density = el("div.stats");
+      const physical = el("div.stats", { role: "status" });
+      const printing = group("打印尺寸", density, field("按指定 DPI 试算", trial), physical,
+        hint("按原图像素估算，试算不会修改文件。切换图片可沿用相同 DPI。"));
+      const rounded = n => Number(n.toFixed(2));
+      let fileDpi = null;
+
+      function printSize() {
+        const doc = ws.doc;
+        physical.replaceChildren();
+        if (!doc) return;
+        if (!trial.validity.valid) {
+          physical.append(hint("请输入 1 到 65535 之间的 DPI。"));
+          return;
+        }
+        const resolution = trial.value ? { x: trial.valueAsNumber, y: trial.valueAsNumber } : fileDpi;
+        if (!resolution) {
+          physical.append(hint("可填写 300 等数值试算输出尺寸。"));
+          return;
+        }
+        const w = rounded(doc.width * 25.4 / resolution.x);
+        const h = rounded(doc.height * 25.4 / resolution.y);
+        physical.append(row(trial.value ? "试算尺寸" : "按文件估算", w + " × " + h + " mm"));
+      }
+
+      async function inspectPrint(doc, info, signal) {
+        try {
+          const result = await readPrintDpi(doc.file, info, signal);
+          if (signal.aborted || doc !== ws.doc) return;
+          fileDpi = result;
+          if (result) {
+            const x = rounded(result.x), y = rounded(result.y);
+            const label = (x === y ? x : x + " × " + y) + " DPI";
+            density.replaceChildren(row("分辨率", label), row("来源", result.source));
+          } else {
+            density.replaceChildren(row("分辨率", "未读到带单位的记录"));
+          }
+        } catch {
+          if (signal.aborted || doc !== ws.doc) return;
+          density.replaceChildren(row("分辨率", "无法读取"));
+        }
+        printSize();
+      }
+
       let active = null;
       let inspected = null;
 
@@ -97,6 +145,10 @@ export function infoPanel(ws) {
         active = new AbortController();
         const { signal } = active;
         inspected = null;
+        fileDpi = null;
+        printing.hidden = !doc;
+        density.replaceChildren(row("分辨率", "读取中…"));
+        printSize();
         stripBtn.disabled = true;
         stripNote.textContent = "";
         exifBody.replaceChildren(hint("正在读取文件头…"));
@@ -116,11 +168,15 @@ export function infoPanel(ws) {
         try {
           info = await inspectFile(doc.file, signal);
         } catch (err) {
-          if (!signal.aborted) exifBody.replaceChildren(hint("无法读取元数据，" + (err.message || err)));
+          if (!signal.aborted) {
+            density.replaceChildren(row("分辨率", "无法读取"));
+            exifBody.replaceChildren(hint("无法读取元数据，" + (err.message || err)));
+          }
           return;
         }
         if (signal.aborted || doc !== ws.doc) return;
         inspected = { doc, info };
+        void inspectPrint(doc, info, signal);
         basic.append(row("方向", info.hasExif ? `${info.orientation}（${ORIENTATION[info.orientation] ?? "未知"}）` : "—"));
         renderExif(info);
         stripBtn.disabled = info.app1Count === 0;
@@ -141,23 +197,24 @@ export function infoPanel(ws) {
         ws.toast(`已移除 ${formatBytes(info.app1Bytes)} 的 EXIF 数据`, { type: "ok" });
       }
 
-      const onImage = () => inspect(ws.doc);
-      const offLoad = ws.on("load", onImage);
-      const offSelect = ws.on("select", onImage);
+      const off = ws.on("history", change => {
+        if (change.switchedDoc) void inspect(ws.doc);
+      });
 
       inspect(ws.doc);
 
       return {
+        keepOnDocChange: true,
         nodes: [
           group("文件", basic),
+          printing,
           group("元数据", exifBody),
           group("清理", stripBtn, stripNote),
         ],
         dispose() {
           active?.abort();
           inspected = null;
-          offLoad();
-          offSelect();
+          off();
         },
       };
     },

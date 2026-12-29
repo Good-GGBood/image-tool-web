@@ -49,3 +49,62 @@ export async function withPrintDpi(blob, dpi) {
   if (blob.type === "image/jpeg") return jpegDensity(blob, dpi);
   throw new Error("只支持 PNG 和 JPEG 排版文件");
 }
+
+function density(source, x, y, factor = 1) {
+  if (![x, y].every(n => n > 0 && Number.isFinite(n))) return null;
+  return { source, x: x * factor, y: y * factor };
+}
+
+function exifDensity(fields) {
+  const get = tag => fields.find(f => f.ifd === "IFD0" && f.tag === tag)?.value;
+  function ratio(text) {
+    const [n, d = 1] = String(text).split("/").map(Number);
+    return n / d;
+  }
+  const unit = get(0x0128);
+  if (unit !== "英寸" && unit !== "厘米") return null;
+  return density("EXIF", ratio(get(0x011a)), ratio(get(0x011b)), unit === "厘米" ? 2.54 : 1);
+}
+
+// 只查看像素数据之前的块头。大块（例如色彩配置）可按长度跳过。
+async function readPngDensity(file, signal) {
+  let start = 0;
+  let bytes = new Uint8Array();
+  async function fill(offset) {
+    signal?.throwIfAborted();
+    start = offset;
+    bytes = new Uint8Array(await file.slice(start, start + 8192).arrayBuffer());
+    signal?.throwIfAborted();
+  }
+  await fill(0);
+  if (!SIGNATURE.every((n, i) => bytes[i] === n)) return null;
+  for (let at = 8; at + 12 <= file.size;) {
+    if (at + 17 > start + bytes.length) await fill(at);
+    const pos = at - start;
+    if (pos + 8 > bytes.length) return null;
+    const header = new DataView(bytes.buffer, pos);
+    const length = header.getUint32(0);
+    const type = String.fromCharCode(...bytes.subarray(pos + 4, pos + 8));
+    if (type === "IDAT" || type === "IEND" || at + length + 12 > file.size) return null;
+    if (type === "pHYs") {
+      if (length !== 9 || header.byteLength < 17 || header.getUint8(16) !== 1) return null;
+      return density("PNG pHYs", header.getUint32(8), header.getUint32(12), 0.0254);
+    }
+    at += length + 12;
+  }
+  return null;
+}
+
+/** JPEG 优先使用带单位的 EXIF，其次为 JFIF。方向标记转置宽高时同步交换分辨率。 */
+export async function readPrintDpi(file, info, signal) {
+  signal?.throwIfAborted();
+  if (!info.isJpeg) return readPngDensity(file, signal);
+  const jfif = info.jfif;
+  const result = exifDensity(info.fields) || (jfif && [1, 2].includes(jfif.unit)
+    ? density("JFIF", jfif.x, jfif.y, jfif.unit === 2 ? 2.54 : 1)
+    : null);
+  if (result && info.orientation >= 5 && info.orientation <= 8) {
+    return { ...result, x: result.y, y: result.x };
+  }
+  return result;
+}

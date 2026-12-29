@@ -25,7 +25,7 @@ const TAG_NAMES = {
   0x0112: "方向",
   0x011a: "水平分辨率",
   0x011b: "垂直分辨率",
-  0x011c: "分辨率单位",
+  0x011c: "像素分量排列",
   0x0128: "分辨率单位",
   0x0131: "软件",
   0x0132: "修改时间",
@@ -249,6 +249,12 @@ function* jpegHeader(size) {
     const end = p + 2 + length;
     if (length < 2 || end > size) break;
 
+    if (marker === 0xe0 && length >= 16 && !scan.jfif) {
+      const body = yield [p + 4, p + 18];
+      if (String.fromCharCode(...body.subarray(0, 5)) === "JFIF\0") {
+        scan.jfif = { unit: body[7], x: body[8] * 256 + body[9], y: body[10] * 256 + body[11] };
+      }
+    }
     if (marker === 0xe1) {
       const signature = length >= 8 ? yield [p + 4, p + 10] : [];
       const isExif = signature[0] === 0x45 && signature[1] === 0x78 &&
@@ -299,6 +305,7 @@ export async function inspectFile(file, signal) {
   const scan = step.value;
   return {
     ...describe(scan),
+    jfif: scan.jfif,
     summary: summary(scan.info),
     // 按原文件区间拼接，保留其他 APP1 段（如 XMP）和图像数据。
     withoutExif() {
