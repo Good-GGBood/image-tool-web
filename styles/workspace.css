@@ -10,6 +10,16 @@ input, textarea { caret-color: var(--accent); accent-color: var(--action); }
 .batch-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .batch-fields > .field { min-width: 0; margin-bottom: 8px; }
 .batch-numbering { margin-bottom: 10px; }
+.dupe-item { display: flex; align-items: center; gap: 8px; margin: 5px 0; }
+.dupe-item input { width: 17px; height: 17px; flex: none; margin: 0 2px; }
+.dupe-open {
+  min-width: 0; flex: 1; display: grid; text-align: left; gap: 3px;
+  border: 1px solid var(--line); border-radius: var(--radius-sm);
+  padding: 7px 9px; background: var(--panel-2); cursor: pointer; font-size: 13px;
+}
+.dupe-open:hover, .dupe-open[aria-current="true"] { border-color: var(--accent); }
+.dupe-open span { overflow-wrap: anywhere; }
+.dupe-open small { color: var(--muted); font-size: 11.5px; }
 button { touch-action: manipulation; }
 button:disabled { cursor: not-allowed; }
 #app {

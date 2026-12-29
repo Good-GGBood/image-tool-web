@@ -245,6 +245,20 @@ test("相似度：长度不等返回 null", () => {
 
 /* ---------------- 分组 ---------------- */
 
+test("纯红、纯蓝、透明与白色各自分组，其他相似网格不能把它们连起来", () => {
+  const colors = [[255, 0, 0], [0, 0, 255], [0, 0, 0, 0], [255, 255, 255], [255, 0, 0], [1, 2, 3, 0]];
+  const items = colors.map((rgba, i) => {
+    const grid = toGrid(makeRGBA(32, 32, () => rgba), 32, 32);
+    return { i, hash: blockHash(grid), grid };
+  });
+  assert.equal(items[0].hash, items[1].hash);
+  assert.equal(items[2].hash, items[3].hash);
+  const grid = items[0].grid.slice();
+  grid[0] = 30;
+  const result = inspect([...items, { i: 6, hash: blockHash(grid), grid }], { tolerance: MAX_TOLERANCE });
+  assert.deepEqual(result.groups.map(g => g.members.map(m => m.i)), [[0, 4], [2, 5]]);
+});
+
 test("分组：空表 / 单张都没有重复", () => {
   assert.deepEqual(inspect([]).groups, []);
   assert.deepEqual(inspect([{ i: 0, name: "a", hash: "0000000000000000" }]).groups, []);

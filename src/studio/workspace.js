@@ -1131,22 +1131,27 @@ export function createWorkspace(host) {
     if (srcCache.doc === doc) srcCache = { doc: null, canvas: null, scale: 0 };
   }
 
-  ws.removeDoc = (i) => {
-    if (!ws.docs[i]) return;
+  // 查重批量移出时只切换一次画布、刷新一次列表，避免逐张移除导致反复解码和重绘。
+  ws.removeDocs = (docs) => {
+    const requested = new Set(docs);
+    const removed = new Set(ws.docs.filter(doc => requested.has(doc)));
+    if (!removed.size) return 0;
     const current = ws.doc;
-    if (i === ws.active) parkDoc();
-    const [doc] = ws.docs.splice(i, 1);
-    lastCopy = lastCopy.filter((item) => item.d !== doc);
-    releaseDoc(doc);
-    if (i < ws.active) ws.active -= 1;
-    ws.active = Math.min(ws.active, ws.docs.length - 1);
+    if (removed.has(current)) parkDoc();
+    const before = ws.docs.slice(0, ws.active).filter(doc => !removed.has(doc)).length;
+    ws.docs = ws.docs.filter(doc => !removed.has(doc));
+    lastCopy = lastCopy.filter(item => !removed.has(item.d));
+    for (const doc of removed) releaseDoc(doc);
+    ws.active = Math.min(before, ws.docs.length - 1);
     drop.hidden = Boolean(ws.doc);
     if (current !== ws.doc) adoptDoc();
     renderList();
     ws.syncStatus();
     if (current !== ws.doc && ws.doc) emit("select", { doc: ws.doc, index: ws.active });
     emit("docs", { docs: ws.docs, index: ws.active });
+    return removed.size;
   };
+  ws.removeDoc = (i) => ws.removeDocs([ws.docs[i]]);
 
   /**
    * 按给定下标顺序重排列表（时间线排序用）。只动顺序：不碰像素、不进撤销栈，

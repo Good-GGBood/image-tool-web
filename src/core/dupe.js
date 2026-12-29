@@ -238,8 +238,21 @@ export function similarity(ga, gb) {
   return n ? sum / n / 255 : null;
 }
 
+// 纯色图没有明暗结构。即使容差为 0，纯红、纯蓝也可能得到相同的 64 位结果。
+// 额外比较量化后的颜色和透明度，避免通过第三张非纯色图片间接合并。
+function solidColor(grid) {
+  if (!grid || grid.length < 4) return null;
+  const first = Array.from(grid.slice(0, 4), Math.round);
+  for (let i = 4; i < grid.length; i += 4) {
+    if (Math.round(grid[i + 3]) !== first[3]) return null;
+    if (first[3] && (Math.round(grid[i]) !== first[0] || Math.round(grid[i + 1]) !== first[1] ||
+        Math.round(grid[i + 2]) !== first[2])) return null;
+  }
+  return first[3] ? first.join("/") : "transparent";
+}
+
 /**
- * 把一批哈希分成重复组。
+ * 把一批哈希分成相似候选组。
  *
  * `items` 是 `[{ i, name, width, height, hash, grid? }]`，`i` 是它在列表里的下标。
  * 用并查集：A≈B、B≈C 会把三张并成一组（哪怕 A 和 C 差得远），
@@ -249,6 +262,7 @@ export function inspect(items, opts = {}) {
   const o = normalize(opts);
   const list = (items ?? []).filter((it) => it && typeof it.hash === "string" && it.hash.length);
   const parent = list.map((_, i) => i);
+  const solids = list.map(item => solidColor(item.grid));
   const find = (i) => {
     let r = i;
     while (parent[r] !== r) {
@@ -266,7 +280,7 @@ export function inspect(items, opts = {}) {
   let pairs = 0;
   for (let i = 0; i < list.length; i++) {
     for (let j = i + 1; j < list.length; j++) {
-      if (distance(list[i].hash, list[j].hash) <= o.tolerance) {
+      if (solids[i] === solids[j] && distance(list[i].hash, list[j].hash) <= o.tolerance) {
         union(i, j);
         pairs++;
       }
