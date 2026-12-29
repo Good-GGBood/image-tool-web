@@ -7,7 +7,7 @@ import { createZip, zipNames } from "../core/zip.js";
 import { el } from "../ui/dom.js";
 import { field, group, hint } from "./controls.js";
 import { exportJob } from "./export-job.js";
-import { batchSource } from "./batch-source.js";
+import { applySource, batchSource } from "./batch-source.js";
 import { effectOptsOf } from "./workspace.js";
 
 /** ZIP 与 PDF 使用同一张编辑参数表和坐标换算。 */
@@ -72,6 +72,7 @@ export function batchExport(ws, { opts, target, canApply, range }) {
       const perImage = !apply && opts.edited;
       const maxEdge = edge.value ? edge.valueAsNumber : 0;
       const state = apply ? structuredClone(ws.state) : null;
+      const placement = { keepRegions: opts.keepRegions, keepCrop: opts.keepCrop };
       const params = { format, quality, targetBytes, signal };
       const entries = [];
       let missed = 0;
@@ -79,8 +80,9 @@ export function batchExport(ws, { opts, target, canApply, range }) {
       for (const [i, doc] of docs.entries()) {
         signal.throwIfAborted();
         update("正在处理 " + doc.file.name, "取消处理（" + (i + 1) + " / " + docs.length + "）");
+        const source = apply && applySource(ws, doc, state, placement);
         const res = apply
-          ? await exportImage(doc.source, stateFor(doc, state), effects)
+          ? await exportImage(doc.source, source.state, { ...effects, regions: source.regions })
           : await exportDocument(ws, doc, perImage, params, maxEdge);
         signal.throwIfAborted();
         if (!res.reached) missed++;

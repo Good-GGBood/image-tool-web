@@ -1,7 +1,27 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { batchSource, limitOutput, maskCount } from "../src/studio/batch-source.js";
+import { applySource, batchSource, limitOutput, maskCount } from "../src/studio/batch-source.js";
 import { createState, outputSize } from "../src/core/transform.js";
+
+test("套用到全部只使用各自遮挡，按统一旋转翻转和缩放向外取整，可选保留各自裁剪", () => {
+  const region = { mode: "solid", x: 50, y: 25, w: 60, h: 40 };
+  const crop = { x: 20, y: 10, w: 160, h: 80 };
+  const snap = { state: { ...createState(200, 100), crop }, regions: [region], regionSpace: "source" };
+  const doc = { width: 200, height: 100, snap, file: { name: "乙.png" } };
+  const ws = { doc: {}, regions: [{ ...region, x: 0 }] };
+  const shared = { rotate: 90, flipH: true, resize: { maxEdge: 100 } };
+  const full = applySource(ws, doc, shared);
+  assert.deepEqual(outputSize(full.state), { width: 50, height: 100 });
+  assert.deepEqual(full.regions, [{ mode: "solid", x: 17, y: 45, w: 21, h: 30 }]);
+  const kept = applySource(ws, doc, { ...shared, resize: null }, { keepCrop: true });
+  assert.deepEqual(outputSize(kept.state), { width: 80, height: 160 });
+  assert.deepEqual(kept.regions, [{ mode: "solid", x: 25, y: 70, w: 40, h: 60 }]);
+  assert.equal(applySource(ws, doc, shared, { keepRegions: false }).regions, null);
+  assert.equal(applySource(ws, { ...doc, snap: null }, shared).regions, null);
+  assert.equal(snap.state.rotate, 0);
+  assert.equal(region.x, 50);
+  assert.throws(() => applySource(ws, { ...doc, snap: null, edited: true }, shared), /乙.png/);
+});
 
 test("各自编辑的长边限制在裁剪、旋转和自定义宽高之后生效", () => {
   const state = {

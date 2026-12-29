@@ -1,4 +1,6 @@
 import { createState, fitPreview, outputSize } from "../core/transform.js";
+import { stateFor } from "../core/applyall.js";
+import { canvasRegions } from "../core/redact.js";
 
 /** 最大边作用于各自的成片尺寸，已经裁剪或指定宽高的图片不能退回原图比例。 */
 export function limitOutput(state, edge) {
@@ -11,6 +13,17 @@ export function limitOutput(state, edge) {
 
 export function maskCount(ws, docs = ws.docs) {
   return docs.filter(doc => (doc === ws.doc ? ws.regions : doc.snap?.regions)?.length).length;
+}
+
+/** 统一旋转、翻转和缩放。每张图只取自己的源坐标裁剪及遮挡，再换算到实际输出。 */
+export function applySource(ws, doc, shared, { keepRegions = true, keepCrop = false } = {}) {
+  const state = stateFor(doc, shared);
+  if (!keepRegions && !keepCrop) return { state, regions: null };
+  const own = batchSource(ws, doc);
+  if (keepCrop) state.crop = { ...own.state.crop };
+  const regions = keepRegions && own.edits?.regions.length
+    ? canvasRegions(own.edits.regions, state, outputSize(state)) : null;
+  return { state, regions };
 }
 
 /** 只借用源图与附加素材，不激活文档、不改动撤销记录。 */
