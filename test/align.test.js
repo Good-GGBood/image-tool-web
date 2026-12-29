@@ -198,7 +198,22 @@ test("超出 maxShift 的位移被上游限制住", () => {
   const base = scene(w, h);
   const frame = scene(w, h, 60, 0);
   const est = estimateShift(base, frame, w, h, { maxShift: 8 });
-  assert.ok(Math.abs(est.dx) <= 8.6, `不该超过搜索上限，实测 ${est.dx}`);
+  assert.ok(Math.abs(est.dx) <= 8, `不该超过搜索上限，实测 ${est.dx}`);
+});
+
+test("奇数位移上限下每层都在整数像素上搜索，单列图的边界估计保持有限", () => {
+  const w = 300;
+  const h = 280;
+  const base = scene(w, h);
+  for (const dx of [-9, 9]) {
+    const result = estimateShift(base, scene(w, h, dx, -3), w, h, { maxShift: 9 });
+    assert.equal(result.ok, true);
+    assert.ok(Math.abs(result.dx - dx) < 0.6 && Math.abs(result.dx) <= 9);
+    assert.ok(Math.abs(result.dy + 3) < 0.6);
+  }
+  const thin = estimateShift(scene(1, 50), scene(1, 50, 0, 2), 1, 50);
+  assert.equal(thin.dx, 0);
+  assert.ok(Number.isFinite(thin.dy) && Number.isFinite(thin.overlap));
 });
 
 test("重叠区太小就不下结论", () => {

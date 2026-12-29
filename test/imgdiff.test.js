@@ -157,6 +157,20 @@ test("透明与不透明之间算变（这是真的改了）", () => {
   assert.equal(r.changed, 400);
 });
 
+test("RGB 相同也能检出透明度变化，低透明度的细微变化遵守门槛", () => {
+  const a = image(3, 1, x => [0, 0, 0, [255, 128, 2][x]]);
+  const b = image(3, 1, x => [0, 0, 0, [0, 96, 5][x]]);
+  const mask = imageDiff(a, b, 3, 1, { mode: "mask", threshold: 3 });
+  assert.equal(mask.changed, 2);
+  assert.equal(mask.peak, 255);
+  assert.deepEqual(mask.box, { x: 0, y: 0, w: 2, h: 1 });
+  assert.deepEqual(at(mask.data, 3, 0, 0), [255, 255, 255, 255]);
+  assert.deepEqual(at(mask.data, 3, 2, 0), [0, 0, 0, 255]);
+  assert.equal(imageDiff(a, b, 3, 1, { threshold: 0 }).changed, 3);
+  assert.equal(deltaAt([255, 0, 0, 0], [10, 0, 0, 0], 0, 0), 0);
+  assert.equal(deltaAt([255, 0, 0, 0], [0, 0, 0, 30], 0, 0), 30);
+});
+
 test("四种模式都能出图，且改动数一致", () => {
   const a = image(30, 24, FLAT);
   const b = image(30, 24, (x, y) => (x >= 5 && x < 15 && y >= 5 && y < 15 ? [220, 60, 60] : FLAT()));
@@ -259,17 +273,40 @@ test("compareFrames 能把已知位移估回来，并把边缘从比较范围里
   assert.ok(raw.ratio > 0.5, `不对齐时应该几乎整幅都在变，实际 ${raw.ratio}`);
   assert.ok(aligned.ratio < raw.ratio * 0.5, `对齐后应该显著下降，实际 ${aligned.ratio} vs ${raw.ratio}`);
   assert.ok(aligned.valid, "对齐后必须给出实际的比较范围");
-  assert.ok(aligned.valid.x > 0 && aligned.valid.y > 0);
+  assert.equal(aligned.valid.x, 0);
+  assert.equal(aligned.valid.y, Math.ceil(-aligned.shift.dy));
+  assert.equal(aligned.valid.w, w - Math.ceil(aligned.shift.dx));
+  assert.equal(aligned.valid.h, h - Math.ceil(-aligned.shift.dy));
+  assert.equal(aligned.total, aligned.valid.w * aligned.valid.h);
+  // 左边和下边仍有对应像素，不能把这些改动和越界部分一起裁掉。
+  const corner = ((h - 1 - 4) * w + 6) * 4;
+  b.set([0, 0, 0, 0], corner);
+  const edge = compareFrames(a, b, w, h, { align: 1, mode: "mask" });
+  assert.deepEqual(at(edge.data, w, 0, h - 1), [255, 255, 255, 255]);
+  assert.equal(edge.box.x, 0);
+  assert.equal(edge.box.y + edge.box.h, h);
 });
 
-test("对齐后比较范围外的像素铺回基准图，不是黑色", () => {
+test("两张颜色不同的纯色图没有位移依据，保留全幅比较", () => {
   const w = 120;
   const h = 100;
   const a = image(w, h, () => [60, 90, 120]);
   const b = image(w, h, () => [200, 40, 40]);
   const r = compareFrames(a, b, w, h, { align: 1 });
-  if (!r.valid) return; // 位移估不出来时这条不适用
-  assert.deepEqual(at(r.data, w, 0, 0), [60, 90, 120, 255]);
+  assert.equal(r.shift.dx, 0);
+  assert.equal(r.shift.dy, 0);
+  assert.equal(r.changed, w * h);
+  assert.equal(r.total, w * h);
+});
+
+test("只比较有效交集，区域外的像素铺回基准图", () => {
+  const a = image(5, 4, () => [60, 90, 120]);
+  const b = image(5, 4, () => [200, 40, 40]);
+  const r = imageDiff(a, b, 5, 4, { valid: { x: 1, y: 0, w: 4, h: 3 }, mode: "mask" });
+  assert.equal(r.changed, 12);
+  assert.deepEqual(at(r.data, 5, 0, 0), [60, 90, 120, 255]);
+  assert.deepEqual(at(r.data, 5, 4, 3), [60, 90, 120, 255]);
+  assert.deepEqual(at(r.data, 5, 4, 0), [255, 255, 255, 255]);
 });
 
 test("1500×1000 两张在一秒内比完", () => {

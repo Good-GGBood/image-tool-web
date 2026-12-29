@@ -155,15 +155,18 @@ function costOf(a, b, w, h, dx, dy, step) {
   const mb = sb / n;
   // 两边都是纯色：没有任何结构可比。亮度一样就是同一块，差得多就没对上 —— 这里必须比
   // 均值，不然一张 30 灰和一张 210 灰会被判成「完全一致」，面板上会显示 100% 匹配
-  if (va < 1e-6 && vb < 1e-6) return Math.abs(mb - ma) <= 4 ? 0 : 1;
+  // va/vb 是离差平方和。随样本量缩放阈值，避免大面积同色区的浮点误差被当成纹理。
+  const flat = n * 1e-6;
+  if (va < flat && vb < flat) return Math.abs(mb - ma) <= 4 ? 0 : 1;
   // 只有一边是纯色：没有可比的纹理，当作最不像
-  if (va < 1e-6 || vb < 1e-6) return 1;
+  if (va < flat || vb < flat) return 1;
   const ncc = cov / Math.sqrt(va * vb);
   return 1 - clamp(ncc, -1, 1);
 }
 
 /** 三点抛物线顶点：把整数像素的估计细化到 0.1 像素，平均值才不会一边偏。 */
 function vertex(cMinus, cMid, cPlus) {
+  if (!Number.isFinite(cMinus) || !Number.isFinite(cPlus) || cMid > Math.min(cMinus, cPlus)) return 0;
   const den = cMinus - 2 * cMid + cPlus;
   if (!(Math.abs(den) > 1e-6)) return 0;
   return clamp((0.5 * (cMinus - cPlus)) / den, -0.5, 0.5);
@@ -215,20 +218,19 @@ export function estimateShift(base, frame, width, height, opts) {
     const A = pa[l];
     const B = pb[l];
     const step = l === 0 ? Math.max(1, Math.round(Math.min(w, h) / 400)) : 1;
-    const cx = best.dx;
-    const cy = best.dy;
+    // 搜索索引必须为整数。奇数上限除以金字塔倍率可能得到小数，粗层向上取整。
+    const limit = Math.ceil(o.maxShift / s);
+    const cx = clamp(best.dx, -limit, limit);
+    const cy = clamp(best.dy, -limit, limit);
     let here = { dx: cx, dy: cy, cost: costOf(A.data, B.data, A.w, A.h, cx, cy, step) };
-    for (let dy = cy - radius; dy <= cy + radius; dy += 1) {
-      for (let dx = cx - radius; dx <= cx + radius; dx += 1) {
+    for (let dy = Math.max(-limit, cy - radius); dy <= Math.min(limit, cy + radius); dy += 1) {
+      for (let dx = Math.max(-limit, cx - radius); dx <= Math.min(limit, cx + radius); dx += 1) {
         if (dx === cx && dy === cy) continue;
         const c = costOf(A.data, B.data, A.w, A.h, dx, dy, step);
         if (c < here.cost) here = { dx, dy, cost: c };
       }
     }
-    // 每层都把位移按本层像素单位夹回 maxShift：不夹的话每一层「翻倍 + 再搜 ±4」滚下去，
-    // 4 层的图能给到 maxShift 的四五倍，面板上就出现「搜索上限 8 却报偏移 19」
-    const lim = o.maxShift / s;
-    best = { dx: clamp(here.dx, -lim, lim), dy: clamp(here.dy, -lim, lim), cost: here.cost };
+    best = here;
   }
 
   const A0 = pa[0];
@@ -241,8 +243,8 @@ export function estimateShift(base, frame, width, height, opts) {
   const cPlusY = costOf(A0.data, B0.data, w, h, best.dx, best.dy + 1, step0);
 
   const ok = Number.isFinite(cMid);
-  const dx = best.dx + (ok ? vertex(cMinusX, cMid, cPlusX) : 0);
-  const dy = best.dy + (ok ? vertex(cMinusY, cMid, cPlusY) : 0);
+  const dx = clamp(best.dx + (ok && cMid > 0 ? vertex(cMinusX, cMid, cPlusX) : 0), -o.maxShift, o.maxShift);
+  const dy = clamp(best.dy + (ok && cMid > 0 ? vertex(cMinusY, cMid, cPlusY) : 0), -o.maxShift, o.maxShift);
 
   // 重叠区面积：挪完之后两边还剩多少能对上，面板拿它提示「这张错开太多了」
   const ow = Math.max(0, w - Math.abs(dx));

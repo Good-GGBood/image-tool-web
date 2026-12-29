@@ -88,21 +88,17 @@ export function isIdentity(opts) {
   return o.strength <= 0.5;
 }
 
-/** 感知差：亮度差 + 色度差。返回 0..~255 的量，不是归一化后的显示值。 */
+/** 按透明度加权颜色。隐藏 RGB 不影响完全透明区域，纯透明度变化单独计入。 */
 export function deltaAt(a, b, pa, pb) {
-  const ra = a[pa];
-  const ga = a[pa + 1];
-  const ba = a[pa + 2];
-  const rb = b[pb];
-  const gb = b[pb + 1];
-  const bb = b[pb + 2];
-  const ya = 0.299 * ra + 0.587 * ga + 0.114 * ba;
-  const yb = 0.299 * rb + 0.587 * gb + 0.114 * bb;
-  const cba = -0.168736 * ra - 0.331264 * ga + 0.5 * ba;
-  const cbb = -0.168736 * rb - 0.331264 * gb + 0.5 * bb;
-  const cra = 0.5 * ra - 0.418688 * ga - 0.081312 * ba;
-  const crb = 0.5 * rb - 0.418688 * gb - 0.081312 * bb;
-  return Math.abs(ya - yb) + CHROMA_W * (Math.abs(cba - cbb) + Math.abs(cra - crb));
+  const aa = a[pa + 3] ?? 255;
+  const ab = b[pb + 3] ?? 255;
+  const r = (a[pa] * aa - b[pb] * ab) / 255;
+  const g = (a[pa + 1] * aa - b[pb + 1] * ab) / 255;
+  const blue = (a[pa + 2] * aa - b[pb + 2] * ab) / 255;
+  const y = 0.299 * r + 0.587 * g + 0.114 * blue;
+  const cb = -0.168736 * r - 0.331264 * g + 0.5 * blue;
+  const cr = 0.5 * r - 0.418688 * g - 0.081312 * blue;
+  return Math.max(Math.abs(aa - ab), Math.abs(y) + CHROMA_W * (Math.abs(cb) + Math.abs(cr)));
 }
 
 function rampAt(t) {
@@ -151,13 +147,14 @@ export function imageDiff(a, b, width, height, opts) {
   const inside = (x, y) => x >= x0 && x < x1 && y >= y0 && y < y1;
 
   // 第一趟：算差、找峰值。峰值是归一化的分母，不先量出来就没法把弱差异拉到能看见。
-  const delta = new Float32Array(w * h);
+  // 每个浮点差值正好占一个 RGBA 像素的空间。第二趟先读出差值再写回同一像素。
+  const delta = new Float32Array(out.buffer);
   let peak = 0;
   for (let y = 0; y < h; y += 1) {
     for (let x = 0; x < w; x += 1) {
       const i = y * w + x;
       const p = i * 4;
-      if (!inside(x, y) || (a[p + 3] < 8 && b[p + 3] < 8)) {
+      if (!inside(x, y) || (a[p + 3] === 0 && b[p + 3] === 0)) {
         delta[i] = 0;
         continue;
       }
@@ -262,14 +259,13 @@ export function compareFrames(a, b, width, height, opts) {
   if (!o.align) return imageDiff(a, b, w, h, o);
   const est = estimateShift(a, b, w, h, {});
   if (!est.ok) return imageDiff(a, b, w, h, o);
-  const moved = shiftFrame(b, w, h, est.dx, est.dy);
-  // 挪出去的那几列/几行没有对应像素，从比较范围里裁掉：不裁的话整条边都算「变了」。
-  const pad = Math.ceil(Math.abs(est.dx)) + Math.ceil(Math.abs(est.dy));
+  const moved = est.dx || est.dy ? shiftFrame(b, w, h, est.dx, est.dy) : b;
+  // shiftFrame 在 (x + dx, y + dy) 取样。每条轴只排除越界的那一侧。
   const valid = {
-    x: pad,
-    y: pad,
-    w: Math.max(1, w - pad * 2),
-    h: Math.max(1, h - pad * 2),
+    x: Math.ceil(Math.max(0, -est.dx)),
+    y: Math.ceil(Math.max(0, -est.dy)),
+    w: Math.max(0, w - Math.ceil(Math.abs(est.dx))),
+    h: Math.max(0, h - Math.ceil(Math.abs(est.dy))),
   };
   const res = imageDiff(a, moved, w, h, { ...o, valid });
   res.shift = { dx: est.dx, dy: est.dy, ok: true };
