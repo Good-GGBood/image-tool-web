@@ -38,3 +38,14 @@ test("错误输入不能生成含 NaN 或负数的编号", () => {
   }
   assert.throws(() => batchNames(10, { prefix: "图", padding: "90" }), /位数/);
 });
+
+test("源图名超过字节预算时仍能区分批量处理和套用到全部的压缩包", () => {
+  const names = batchNames(1);
+  const file = "相片🌅".repeat(34) + ".png";
+  for (const apply of [false, true]) {
+    const archive = names.archive(file, apply);
+    assert.ok(Buffer.byteLength(archive) <= 255);
+    assert.ok(archive.isWellFormed());
+    assert.ok(archive.endsWith(apply ? "-applied.zip" : "-batch.zip"));
+  }
+});

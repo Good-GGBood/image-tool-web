@@ -28,30 +28,47 @@ async function crc32(blob, signal) {
 
 const encoder = new TextEncoder();
 
+// TextEncoder 会把孤立的代理项写成 U+FFFD。判重前做同样的转换，避免落盘时重名。
+function safeName(raw) {
+  const name = baseName(raw).normalize("NFC").replace(/[\ud800-\udfff]/gu, "\ufffd")
+    .replace(/[\x00-\x1f<>:"|?*]/g, "_").trim().replace(/[. ]+$/, "") || "image";
+  return /^(con|prn|aux|nul|com[1-9]|lpt[1-9]) *(?:\.|$)/i.test(name) ? "_" + name : name;
+}
+
+// encodeInto 不会把中文或 emoji 截断在一个码点中间。缓冲区只用于计算可保留的长度。
+const budget = new Uint8Array(255);
+function fitName(stem, ending) {
+  const limit = budget.length - encoder.encode(ending).length;
+  const { read } = encoder.encodeInto(stem, budget.subarray(0, limit));
+  const prefix = stem.slice(0, read);
+  return ending ? prefix + ending : prefix.replace(/[. ]+$/, "") || "image";
+}
+
+/** 为调用方固定的压缩包后缀预留空间，源文件名再长也不丢失用途标记。 */
+export function zipArchiveName(base, suffix) {
+  return fitName(safeName(base), suffix);
+}
+
 /** 文件都放在同一层。兼顾 Windows 保留名与按 UTF-8 字节计长的文件系统。 */
 export function zipNames(names) {
   const used = new Set();
   const counters = new Map();
   return names.map(raw => {
-    let name = baseName(raw).normalize("NFC").replace(/[\x00-\x1f<>:"|?*]/g, "_").trim().replace(/[. ]+$/, "") || "image";
-    if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9]) *(?:\.|$)/i.test(name)) name = "_" + name;
+    const name = safeName(raw);
     const tail = name.slice(stripExt(name).length);
     const ext = encoder.encode(tail).length <= 40 ? tail : "";
     const stem = name.slice(0, name.length - ext.length);
-    const key = name.toUpperCase();
-    let n = counters.get(key) ?? 1;
-    let candidate;
-    do {
-      const suffix = n === 1 ? "" : "-" + n;
-      // encodeInto 不会把中文或 emoji 截断在一个码点中间。
-      const ending = suffix + ext;
-      const budget = new Uint8Array(255 - encoder.encode(ending).length);
-      const { read } = encoder.encodeInto(stem, budget);
-      candidate = stem.slice(0, read) + ending;
-      n++;
-    } while (used.has(candidate.toUpperCase()));
+    let candidate = fitName(stem, ext);
+    // 不同原名可能截成同一个文件名。共享下一个可用序号，避免每次从 2 开始重试。
+    const key = candidate.toUpperCase();
+    if (used.has(key)) {
+      let n = counters.get(key) ?? 2;
+      do {
+        candidate = fitName(stem, "-" + n++ + ext);
+      } while (used.has(candidate.toUpperCase()));
+      counters.set(key, n);
+    }
     used.add(candidate.toUpperCase());
-    counters.set(key, n);
     return candidate;
   });
 }

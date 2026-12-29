@@ -123,3 +123,23 @@ test("zip: 打包可以中止，过大时在读取之前拒绝", async () => {
   await assert.rejects(createZip(new Array(0xffff)), /文件数/);
   await assert.rejects(createZip([{ name: "huge", blob: { size: 0xffffffff - 32 } }]), /4 GiB/);
 });
+
+test("zip: 按最终写入的 UTF-8 名字判重，包括非配对代理项", async () => {
+  const raw = ["a\ud800.webp", "a\udc00.webp", "a�.webp"];
+  const files = await unzipAll(await createZip(raw.map(name => ({ name, blob: new Blob() }))));
+  assert.deepEqual(files.map(f => f.name), ["a�.webp", "a�-2.webp", "a�-3.webp"]);
+});
+
+test("zip: 不同的长文件名在截短后冲突，仍连续编号并避开已占用的后缀", () => {
+  const prefix = "长".repeat(84);
+  const files = Array.from({ length: 128 }, (_, i) => prefix + i + ".png");
+  const taken = "长".repeat(83) + "-3.PNG";
+  const names = zipNames([taken, ...files]);
+  assert.equal(names[0], taken);
+  assert.equal(names[1], "长".repeat(83) + ".png");
+  assert.ok(names[2].endsWith("-2.png"));
+  assert.ok(names[3].endsWith("-4.png"));
+  assert.ok(names.at(-1).endsWith("-129.png"));
+  assert.ok(names.every(name => Buffer.byteLength(name) <= 255));
+  assert.equal(new Set(names.map(n => n.toUpperCase())).size, names.length);
+});
