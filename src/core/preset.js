@@ -301,6 +301,16 @@ export function applyEffects(target, effects) {
   return e;
 }
 
+/** 一次读取来源，按目标图生成快照。相同效果返回 null，保留其历史和未编辑标记。 */
+export function presetTransfer(source) {
+  const effects = captureFrom(source);
+  const key = JSON.stringify(effects);
+  return (target) => {
+    if (JSON.stringify(captureFrom(target)) === key) return null;
+    return { ...target, ...structuredClone(effects) };
+  };
+}
+
 /** 内置：打开就能用的三套。都是"看着像回事但不是原图"的程度，够当起点。 */
 export const BUILTIN = [
   {

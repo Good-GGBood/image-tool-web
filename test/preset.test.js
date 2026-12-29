@@ -12,6 +12,7 @@ import {
   makePreset,
   mergePresets,
   parse,
+  presetTransfer,
   readPresets,
   sanitizeEffects,
   serialize,
@@ -246,6 +247,24 @@ test("只补空位，满额时仍分别报告重复和容量不足", () => {
   assert.deepEqual([next.length, full, added, duplicate], [MAX_PRESETS, 1, 1, 1]);
   assert.equal(next.at(-1).name, "一");
   assert.equal(readPresets(JSON.stringify([...before, ...incoming])).overflow, 2);
+});
+
+test("批量只套调色时保留各图位置、水印、其他效果，跳过相同参数并隔离不同图片", () => {
+  const source = { ...BUILTIN[1].effects, watermark: { text: "来源" }, regions: [], state: null };
+  const target = {
+    watermark: { text: "目的" }, regions: [{ x: 23, w: 14 }], state: { rotate: 90, crop: { x: 3 } },
+    wb: { temp: 2 }, sharpen: { amount: 65 },
+  };
+  const copy = presetTransfer(source);
+  const one = copy(target);
+  const two = copy({});
+  assert.equal(copy(one), null);
+  assert.equal(one.sharpen.amount, 0);
+  assert.equal(target.sharpen.amount, 65);
+  for (const key of ["regions", "state", "wb", "watermark"]) assert.deepEqual(one[key], target[key]);
+  one.toning.shadow.hue = 165;
+  assert.notEqual(one.toning.shadow.hue, two.toning.shadow.hue);
+  assert.notEqual(one.toning.shadow.hue, source.toning.shadow.hue);
 });
 
 test("写回工作区只碰预设负责的那几个键", () => {

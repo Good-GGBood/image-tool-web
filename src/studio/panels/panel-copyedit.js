@@ -11,19 +11,27 @@
 
 import { SIZE_BOUND_LABELS } from "../../core/copyedit.js";
 import { describeActive } from "../../core/applyall.js";
-import { field, ghostBtn, group, hint, primaryBtn, statRow } from "../controls.js";
+import { KEYS, presetTransfer } from "../../core/preset.js";
+import { field, ghostBtn, group, hint, primaryBtn, seg, statRow } from "../controls.js";
 import { el } from "../../ui/dom.js";
 import { effectDefaults } from "../editor.js";
 
 export function copyEditPanel(ws) {
   return {
     title: "套用参数",
-    desc: "用当前参数替换选中图片的编辑设置。可整批撤掉最近一次套用。",
+    desc: "选中要同步的图片，可只套调色预设。最近一次套用可以整批撤销。",
     build() {
       const info = el("div.stats");
       const list = el("div.ce-list");
       const picked = new Set(); // 按文档身份记勾选，重排、删除不串位
+      const excluded = new WeakSet();
       const note = el("div.hint", { hidden: true });
+      const scopeHint = hint("");
+      let onlyPreset = false;
+      const scope = seg([["all", "全部参数"], ["preset", "仅调色预设"]], "all", value => {
+        onlyPreset = value === "preset";
+        refresh();
+      });
 
       const geometryBox = el("input", { type: "checkbox", checked: "" });
       const geometryField = field(
@@ -33,6 +41,7 @@ export function copyEditPanel(ws) {
       const keepRegions = el("input", { type: "checkbox", checked: true });
       const keepField = el("label.ce-check", {}, keepRegions, el("span", { text: "保留目标图原有的打码框" }));
       const protection = el("p.hint", { role: "status" });
+      const positions = group("位置类", geometryField, keepField, protection);
       geometryBox.addEventListener("change", refresh);
       keepRegions.addEventListener("change", syncBtn);
 
@@ -48,11 +57,9 @@ export function copyEditPanel(ws) {
 
       function renderList() {
         const rows = targets();
-        // 保留下来的勾选：默认全选（新加进来的也默认勾上）
-        const eligible = new Set(rows.map(r => r.doc));
-        for (const d of picked) if (!eligible.has(d)) picked.delete(d);
-        for (const d of eligible) if (!seen.has(d)) picked.add(d);
-        seen = eligible;
+        // 暂时切到未勾选的图片再切回来，仍保留明确排除的选择。
+        picked.clear();
+        for (const { doc } of rows) if (!excluded.has(doc)) picked.add(doc);
         list.replaceChildren();
         if (!rows.length) {
           list.append(el("p.dim", { text: ws.docs.length ? "只有一张图，没什么可套的。" : "先拖几张图片进来。" }));
@@ -62,8 +69,13 @@ export function copyEditPanel(ws) {
           const box = el("input", { type: "checkbox" });
           box.checked = picked.has(r.doc);
           box.addEventListener("change", () => {
-            if (box.checked) picked.add(r.doc);
-            else picked.delete(r.doc);
+            if (box.checked) {
+              picked.add(r.doc);
+              excluded.delete(r.doc);
+            } else {
+              picked.delete(r.doc);
+              excluded.add(r.doc);
+            }
             syncBtn();
           });
           list.append(
@@ -77,7 +89,6 @@ export function copyEditPanel(ws) {
           );
         }
       }
-      let seen = new Set();
 
       function syncBtn() {
         const n = picked.size;
@@ -95,16 +106,21 @@ export function copyEditPanel(ws) {
       function refresh() {
         review.hidden = true;
         const active = ws.doc;
-        const { labels } = describeActive(ws, effectDefaults(), { forCopy: true });
+        positions.hidden = onlyPreset;
+        scopeHint.textContent = onlyPreset
+          ? "同步当前图的调色、色相、通道、黑白、曲线、渐变、分色调、局部对比、锐化、移轴、径向模糊、颗粒。未调整的项目会重置，保留各图裁剪、打码、水印和其他设置。"
+          : "可复制效果、文字水印和尺寸设置。图片水印和双重曝光的辅助图片不会复制。";
+        const source = onlyPreset ? Object.fromEntries(KEYS.map(key => [key, ws[key]])) : ws;
+        const { labels } = describeActive(source, effectDefaults(), { forCopy: true });
         const crop = active && ws.state ? ws.state.crop : null;
         const geo =
           crop && (crop.w < active.width || crop.h < active.height || crop.x || crop.y)
             ? "裁剪框"
             : "";
-        const parts = [...(geometryBox.checked && geo ? [geo] : []),
+        const parts = onlyPreset ? labels : [...(geometryBox.checked && geo ? [geo] : []),
           ...(geometryBox.checked && ws.regions.length ? ["打码框"] : []), ...labels];
         const dropped = [];
-        if (active) {
+        if (active && !onlyPreset) {
           for (const d of ws.docs) {
             if (d === active || !ws.clone?.strokes?.length) continue;
             if (d.width !== active.width || d.height !== active.height) dropped.push(d.file.name);
@@ -113,7 +129,7 @@ export function copyEditPanel(ws) {
         info.replaceChildren(
           statRow("张数", `${ws.docs.length} 张`),
           statRow("当前图片", active ? `${active.width} × ${active.height}` : "—"),
-          statRow("会套用", parts.length ? parts.join("、") : "源图未调整的效果会重置目标图对应参数"),
+          statRow("会套用", parts.length ? parts.join("、") : onlyPreset ? "重置预设的 12 项效果" : "源图未调整的效果会重置目标图对应参数"),
         );
         if (dropped.length) {
           // 说清楚"哪张少了什么"，不然用户会以为图章笔触也搬过去了
@@ -139,13 +155,19 @@ export function copyEditPanel(ws) {
           ws.toast("先勾选要套给哪几张", { type: "error" });
           return;
         }
-        const r = ws.copyToDocs(idx, { geometry: geometryBox.checked, keepRegions: keepRegions.checked });
+        const r = ws.copyToDocs(idx, {
+          geometry: geometryBox.checked,
+          keepRegions: keepRegions.checked,
+          transferPreset: onlyPreset ? presetTransfer(ws) : undefined,
+        });
         if (!r.ok) {
           ws.toast("当前没有图", { type: "error" });
           return;
         }
         const extra = r.dropped.length ? "（未套用" + r.dropped.join("、") + "）" : "";
-        ws.toast(`套用到 ${r.count} 张，点开哪张都能接着改${extra}`, { type: "ok", ttl: 3600 });
+        const skipped = idx.length - r.count;
+        if (!r.count) ws.toast("所选图片的调色参数已一致，无需重复套用");
+        else ws.toast(`套用到 ${r.count} 张${skipped ? "，跳过相同的 " + skipped + " 张" : ""}${extra}`, { type: "ok", ttl: 3600 });
         refresh();
         revertBtn.disabled = !ws.canRevertCopy();
       });
@@ -180,12 +202,12 @@ export function copyEditPanel(ws) {
       revertBtn.disabled = !ws.canRevertCopy();
 
       const allBtn = ghostBtn("全选", () => {
-        for (const r of targets()) picked.add(r.doc);
+        for (const r of targets()) excluded.delete(r.doc);
         renderList();
         syncBtn();
       });
       const noneBtn = ghostBtn("全不选", () => {
-        picked.clear();
+        for (const r of targets()) excluded.add(r.doc);
         renderList();
         syncBtn();
       });
@@ -197,12 +219,14 @@ export function copyEditPanel(ws) {
       refresh();
 
       return {
+        keepOnDocChange: true,
         nodes: [
           group(
             "会套用什么",
+            scope,
             info,
             note,
-            hint("可复制调色、效果、文字水印和尺寸设置。图片水印和双重曝光的辅助图片不会复制。"),
+            scopeHint,
           ),
           group(
             "套给哪几张",
@@ -210,7 +234,7 @@ export function copyEditPanel(ws) {
             list,
             hint("套用后，底部缩略图旁会出现标记。可整批撤销最近一次套用。"),
           ),
-          group("位置类", geometryField, keepField, protection),
+          positions,
           group("开始", goBtn, revertBtn, review),
         ],
         dispose() {

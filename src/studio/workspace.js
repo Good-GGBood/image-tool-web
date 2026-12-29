@@ -773,17 +773,17 @@ export function createWorkspace(host) {
    * 把当前这张的参数写进列表里别的图：不导出像素，只写各自的编辑状态。
    * 位置类（裁剪框、打码框）按比例缩放；图章笔触这类绑死像素的会丢掉并回报。
    * @param {number[]} indices 目标下标（当前这张不会被动）
-   * @param {{geometry?:boolean}} [opts]
+   * @param {{geometry?:boolean, keepRegions?:boolean, transferPreset?:(target:object)=>object|null}} [opts]
    * @returns {{ok:boolean, count:number, dropped:string[]}}
    */
   /** 上一次「套用参数」动过哪几张、各自之前是什么样 —— 「撤掉上次套的」靠它 */
   let lastCopy = [];
   ws.canRevertCopy = () => lastCopy.length > 0;
 
-  ws.copyToDocs = (indices = [], { geometry = true, keepRegions = true } = {}) => {
+  ws.copyToDocs = (indices = [], { geometry = true, keepRegions = true, transferPreset } = {}) => {
     const src = ws.doc;
     if (!src) return { ok: false, count: 0, dropped: [] };
-    const snap = snapshot();
+    const snap = transferPreset ? null : snapshot();
     const from = { width: src.width, height: src.height };
     let count = 0;
     const dropped = new Set();
@@ -791,14 +791,22 @@ export function createWorkspace(host) {
     for (const i of new Set(indices)) {
       const d = ws.docs[i];
       if (!d || i === ws.active) continue;
-      const r = remapSnapshot(snap, from, { width: d.width, height: d.height }, { geometry, keepRegions, target: d.snap });
-      r.dropped.forEach((x) => dropped.add(x));
+      let next;
+      if (transferPreset) {
+        const base = d.snap ?? { ...structuredClone(pristine), state: createState(d.width, d.height) };
+        next = transferPreset(base);
+        if (!next) continue;
+      } else {
+        const r = remapSnapshot(snap, from, { width: d.width, height: d.height }, { geometry, keepRegions, target: d.snap });
+        r.dropped.forEach((x) => dropped.add(x));
+        next = r.snap;
+      }
       // 套之前的样子记一份：面板上「撤掉上次套的」用它整批还原（含各自原来的撤销栈）
-      undo.push({ d, applied: r.snap, prev: { snap: d.snap, hist: d.hist, edited: Boolean(d.edited) } });
-      d.snap = r.snap;
+      undo.push({ d, applied: next, prev: { snap: d.snap, hist: d.hist, edited: Boolean(d.edited) } });
+      d.snap = next;
       // 这张自己的撤销栈从"套用参数"这一步起步，之后接着改照常记步
       const h = createHistory();
-      h.reset(r.snap, "套用参数", null);
+      h.reset(next, transferPreset ? "套用调色预设" : "套用参数", null);
       d.hist = h;
       d.edited = true;
       count += 1;

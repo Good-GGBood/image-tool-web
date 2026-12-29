@@ -31,6 +31,7 @@ test("支持常用说法、简写、全角、空格和带声调的拼音", () =>
     "缩小文件": "compress", "批量改名": "batch", "剪裁": "crop", "马赛克": "redact",
     "调色": "adjust", "tiáo sè": "adjust", "tupianyasuo": "compress", "频率分离": "freqsep",
     "备份预设": "preset", "导入预设": "preset", "调色配方": "preset",
+    "同步调色": "copyedit", "批量调色": "copyedit", "复制参数": "copyedit",
     "tpys": "compress", "ys": "compress", "QT": "split", "ＴＯＰＤＦ": "topdf",
   })) assert.equal(top(q), cmd, q);
   assert.equal(top("pín lǜ fēn lí"), top("频率分离"));
