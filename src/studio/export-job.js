@@ -54,7 +54,8 @@ export function exportJob(ws, { title, minDocs = 1, maxDocs = Infinity, valid, e
     try {
       const result = await execute({ docs: ws.docs.slice(), signal, update: report });
       signal.throwIfAborted();
-      download(result.blob, result.name);
+      // 批量清理可能全部跳过，只显示处理结果。
+      if (!result.skipped) download(result.blob, result.name);
       report(result.note);
     } catch (error) {
       if (signal.aborted || active !== controller) return;

@@ -5,7 +5,7 @@
 //     GPS、机身序列号、作者        删掉，这是隐私
 //     拍摄时间、镜头型号、软件      可能只是想自己留着，发出去不想让人知道
 //     朝向、色彩空间、分辨率单位    删了图会躺倒或变色，必须留
-//   「全删」会把第三类一起干掉，所以这个面板先分类再动手。
+//   「全删」也保留重建时可识别的方向和分辨率。
 //
 // 跟「元数据写回」的分工：那个往文件里写作者/版权，这个往下剥。
 
@@ -18,6 +18,9 @@ import {
   verdict,
 } from "../../core/metastrip.js";
 import { download } from "../workspace.js";
+import { createZip } from "../../core/zip.js";
+import { exportJob } from "../export-job.js";
+import { cleanMetadata, metadataFiles } from "../metadata-batch.js";
 import { formatBytes } from "../../core/format.js";
 import { ghostBtn, group, hint, primaryBtn, statRow } from "../controls.js";
 import { el } from "../../ui/dom.js";
@@ -107,6 +110,12 @@ export function metaStripPanel(ws) {
 
       async function draw() {
         const token = ++revision;
+        batch.cancel();
+        batchGroup.hidden = ws.docs.length < 2;
+        batch.button.disabled = ws.docs.length < 2 || isIdentity(opts);
+        report.hidden = true;
+        report.open = false;
+        results.textContent = "";
         exportBtn.disabled = true;
         if (!ws.doc) {
           stats.replaceChildren(statRow("提示", "先选一张图片"));
@@ -198,6 +207,41 @@ export function metaStripPanel(ws) {
       });
       exportBtn.dataset.ownState = "1";
 
+      const results = el("div.metadata-results");
+      const report = el("details.hint", { hidden: true },
+        el("summary", { text: "查看逐张处理结果" }), results);
+      const batch = exportJob(ws, {
+        title: "批量清理并下载 ZIP",
+        minDocs: 2,
+        valid: () => !isIdentity(opts),
+        async execute({ docs, signal, update }) {
+          report.hidden = true;
+          const { entries, rows } = await cleanMetadata(metadataFiles(ws, docs), opts, {
+            signal,
+            update: (i, count) => update(`正在检查第 ${i} 张，共 ${count} 张`, "取消清理"),
+          });
+          signal.throwIfAborted();
+          let blob;
+          if (entries.length) {
+            update("正在打包…", "取消打包");
+            blob = await createZip(entries, { signal });
+            signal.throwIfAborted();
+          }
+          results.textContent = rows.map((r, i) =>
+            `${i + 1}. ${r.original} → ${r.name || "跳过，" + r.reason}`).join("\n");
+          report.hidden = false;
+          const skipped = rows.length - entries.length;
+          report.open = skipped > 0;
+          if (!entries.length) return { skipped: true, note: `已跳过全部 ${skipped} 张，没有下载文件。` };
+          const note = `已打包 ${entries.length} 张，跳过 ${skipped} 张，共 ${formatBytes(blob.size)}。`;
+          return { blob, name: "images-clean.zip", note };
+        },
+      });
+      const batchGroup = group("批量清理",
+        hint("按上方选项处理原文件，不含画布编辑。跳过有打码、未改变或不支持的图片。压缩包按列表位置编号，不含原文件名和处理清单。"),
+        batch.button, batch.progress, report,
+      );
+
       const resetBtn = ghostBtn("全留", () => {
         Object.assign(opts, { removeHigh: false, removeMid: false, removeXmp: false, removeCom: false, removeApp13: false });
         highRow.set(false);
@@ -218,7 +262,7 @@ export function metaStripPanel(ws) {
       });
 
       function refresh() {
-        cache = null;
+        if (cache?.doc !== ws.doc) cache = null;
         draw();
       }
       const offSelect = ws.on("select", refresh);
@@ -240,9 +284,11 @@ export function metaStripPanel(ws) {
           ),
           group("预览", afterBox),
           group("导出", exportBtn, resetBtn, allBtn),
+          batchGroup,
         ],
         dispose() {
           disposed = true;
+          batch.dispose();
           cache = null;
           offSelect();
           offLoad();

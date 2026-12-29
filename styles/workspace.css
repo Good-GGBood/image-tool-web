@@ -368,6 +368,13 @@ kbd {
   .sb-item { display: none; }
 }
 .batch-list { grid-template-columns: minmax(0, 1fr); }
+.metadata-results {
+  max-height: 15rem;
+  margin-top: .5rem;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
 .batch-row { min-width: 0; max-width: 100%; gap: 6px; padding: 7px; }
 .batch-row .doc-del { position: static; flex: none; background: var(--panel-2); }
 button.batch-row { width: 100%; align-items: stretch; flex-direction: column; text-align: left; cursor: pointer; }

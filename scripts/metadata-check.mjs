@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { launchBrowser, studioUrl } from "./browser.mjs";
+import { writePngMeta } from "../src/core/metawrite.js";
 
 // IFD0 指向 ExifIFD。时间和偏移按独立的规范标签号写入。
 function exif(date, zone) {
@@ -88,14 +89,75 @@ try {
   await act("全留");
   const save = side.getByText("下载处理后的原图", { exact: true });
   assert.ok(await save.isDisabled());
+  const batch = side.getByRole("button", { name: "批量清理并下载 ZIP" });
+  assert.ok(await batch.isDisabled());
   await act("全删");
   const next = page.waitForEvent("download");
   await save.click();
   const stripped = await next;
   assert.deepEqual(await readFile(await stripped.path()), jpeg, "EXIF 和注释应移除，原始 JPEG 其余字节不变");
   await stripped.delete();
-  assert.deepEqual(errors, []);
   console.log("JPEG 跨时区重排、切图、分段读取和无重编码移除 EXIF 通过，其他字节完全一致");
+
+  // 在第三张 JPEG 上打码。批量清理原文件时绝不能把它混进压缩包。
+  await tool("redact");
+  await act("纯黑遮挡");
+  const box = await page.locator(".redact-layer").boundingBox();
+  await page.mouse.move(box.x + 8, box.y + 8);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 40, box.y + 31);
+  await page.mouse.up();
+  await page.locator(".redact-box").waitFor();
+  await tool("metastrip");
+  const [png, webp] = (await page.evaluate(() => {
+    const c = document.createElement("canvas");
+    c.width = 4;
+    c.height = 2;
+    return ["png", "webp"].map(t => c.toDataURL("image/" + t).split(",")[1]);
+  })).map(s => Buffer.from(s, "base64"));
+  const input = page.locator(".workspace > input[type=file]");
+  const noMeta = { name: "plain.png", mimeType: "image/png", buffer: png };
+  const other = { name: "other.webp", mimeType: "image/webp", buffer: webp };
+  await input.setInputFiles([
+    { ...noMeta, name: "personal.png", buffer: Buffer.from(writePngMeta(png, { artist: "PrivateName" }).bytes) },
+    noMeta, other,
+  ]);
+  await page.locator(".doc-open").nth(5).waitFor();
+  await act("全删");
+  let downloads = 0;
+  page.on("download", () => downloads++);
+  await batch.evaluate(b => { b.click(); b.click(); });
+  await side.getByText("已取消，未下载文件。").waitFor();
+  const gotZip = page.waitForEvent("download");
+  await batch.click();
+  const archive = await gotZip;
+  assert.equal(archive.suggestedFilename(), "images-clean.zip");
+  const zip = await readFile(await archive.path());
+  await archive.delete();
+  assert.equal(downloads, 1);
+  await side.getByText(/已打包 3 张，跳过 3 张/).waitFor();
+  const report = await side.locator(".metadata-results").innerText();
+  assert.match(report, /east.jpg → 跳过，包含打码/);
+  assert.match(report, /plain.png → 跳过，没有匹配/);
+  assert.match(report, /other.webp → 跳过，不支持/);
+  let pos = 0;
+  for (const [name, expected] of [["image-001.jpg", jpeg], ["image-002.jpg", jpeg], ["image-004.png", png]]) {
+    assert.equal(zip.readUInt32LE(pos), 0x04034b50);
+    const end = pos + 30 + zip.readUInt16LE(pos + 26);
+    assert.equal(zip.toString("utf8", pos + 30, end), name);
+    const data = end + zip.readUInt16LE(pos + 28);
+    pos = data + zip.readUInt32LE(pos + 18);
+    assert.deepEqual(zip.subarray(data, pos), expected);
+  }
+  assert.equal(zip.readUInt32LE(pos), 0x02014b50);
+  assert.ok(!zip.includes("personal.png") && !zip.includes("PrivateName"));
+  await page.goto(studioUrl() + "?tool=metastrip");
+  await input.setInputFiles([noMeta, other]);
+  await batch.click();
+  await side.getByText("已跳过全部 2 张，没有下载文件。").waitFor();
+  assert.equal(downloads, 1);
+  assert.deepEqual(errors, []);
+  console.log("批量隐私清理的取消、编号、跳过原因与打码隔离通过，解包后 JPEG 和 PNG 均逐字节一致");
 } finally {
   await browser.close();
 }
