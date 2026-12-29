@@ -19,19 +19,17 @@ export function createRedactOverlay(host, canvas, onChange) {
 
   function toCanvas(e) {
     const r = canvas.getBoundingClientRect();
-    const k = canvas.width / (r.width || 1);
-    return { x: (e.clientX - r.left) * k, y: (e.clientY - r.top) * k };
+    return {
+      x: (e.clientX - r.left) * canvas.width / (r.width || 1),
+      y: (e.clientY - r.top) * canvas.height / (r.height || 1),
+    };
   }
 
-  function clampTo(reg, limitW, limitH) {
-    reg.x = Math.max(0, Math.min(reg.x, limitW - 2));
-    reg.y = Math.max(0, Math.min(reg.y, limitH - 2));
-    reg.w = Math.max(2, Math.min(reg.w, limitW - reg.x));
-    reg.h = Math.max(2, Math.min(reg.h, limitH - reg.y));
-    reg.x = Math.round(reg.x);
-    reg.y = Math.round(reg.y);
-    reg.w = Math.round(reg.w);
-    reg.h = Math.round(reg.h);
+  function span(a, b, limit) {
+    if (limit < 6) return [0, limit];
+    const start = Math.max(0, Math.min(Math.floor(Math.min(a, b)), limit - 1));
+    const end = Math.min(limit, Math.ceil(Math.max(a, b)));
+    return [start, Math.max(1, end - start)];
   }
 
   function paint() {
@@ -58,51 +56,49 @@ export function createRedactOverlay(host, canvas, onChange) {
     const node = el("div.redact-box", { title: "拖动移动位置" });
     node.addEventListener("pointerdown", (e) => {
       e.stopPropagation();
+      if (drag || e.button !== 0) return;
       const i = regions.indexOf(reg);
       if (i < 0) return;
       select(i);
       try { node.setPointerCapture(e.pointerId); } catch { /* 合成事件没有真指针 */ }
       const p = toCanvas(e);
-      drag = { kind: "move", i, from: p, orig: { x: reg.x, y: reg.y } };
+      drag = { kind: "move", pointerId: e.pointerId, i, from: p, orig: { x: reg.x, y: reg.y } };
     });
     return node;
   }
 
   layer.addEventListener("pointerdown", (e) => {
-    if (!canvas.width) return;
+    if (drag || e.button !== 0 || !canvas.width || !canvas.height) return;
     try { layer.setPointerCapture(e.pointerId); } catch { /* 合成事件没有真指针 */ }
     const p = toCanvas(e);
-    const reg = { x: p.x, y: p.y, w: 2, h: 2, mode: currentMode, strength: currentStrength, node: null };
+    const reg = { x: p.x, y: p.y, w: 0, h: 0, mode: currentMode, strength: currentStrength, node: null };
     reg.node = makeNode(reg);
     layer.append(reg.node);
     regions.push(reg);
     select(regions.length - 1);
-    drag = { kind: "new", i: regions.length - 1, from: p };
+    drag = { kind: "new", pointerId: e.pointerId, i: regions.length - 1, from: p };
   });
 
   layer.addEventListener("pointermove", (e) => {
-    if (!drag) return;
+    if (!drag || drag.pointerId !== e.pointerId) return;
     const p = toCanvas(e);
     const reg = regions[drag.i];
     if (drag.kind === "new") {
-      reg.x = Math.min(drag.from.x, p.x);
-      reg.y = Math.min(drag.from.y, p.y);
-      reg.w = Math.abs(p.x - drag.from.x);
-      reg.h = Math.abs(p.y - drag.from.y);
+      [reg.x, reg.w] = span(drag.from.x, p.x, canvas.width);
+      [reg.y, reg.h] = span(drag.from.y, p.y, canvas.height);
     } else {
-      reg.x = drag.orig.x + (p.x - drag.from.x);
-      reg.y = drag.orig.y + (p.y - drag.from.y);
+      reg.x = Math.max(0, Math.min(Math.round(drag.orig.x + p.x - drag.from.x), canvas.width - reg.w));
+      reg.y = Math.max(0, Math.min(Math.round(drag.orig.y + p.y - drag.from.y), canvas.height - reg.h));
     }
-    clampTo(reg, canvas.width, canvas.height);
     paint();
     emit();
   });
 
-  function endDrag() {
-    if (!drag) return;
+  function endDrag(e) {
+    if (!drag || drag.pointerId !== e.pointerId) return;
     const reg = regions[drag.i];
     // 拖太小 = 误触，直接丢掉
-    if (drag.kind === "new" && (reg.w < 6 || reg.h < 6)) {
+    if (drag.kind === "new" && (reg.w < Math.min(6, canvas.width) || reg.h < Math.min(6, canvas.height))) {
       reg.node.remove();
       regions.splice(drag.i, 1);
       selected = regions.length - 1;

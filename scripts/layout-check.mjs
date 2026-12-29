@@ -216,7 +216,52 @@ try {
   assert.deepEqual(pv, [1, ...expected]);
   console.log("单像素宽长图缩小后的三段颜色、预览和实际下载一致");
 
-  await load("stitch", [{ name: "strip.png", mimeType: "image/png", buffer: Buffer.from(strip, "base64") }]);
+  const thinFile = { name: "strip.png", mimeType: "image/png", buffer: Buffer.from(strip, "base64") };
+  await load("crop", [thinFile]);
+  const cropLayer = page.locator(".crop-layer");
+  const cropRect = page.locator(".crop-rect");
+  const layerHeight = (await cropLayer.boundingBox()).height;
+  assert.ok(Math.abs((await cropRect.boundingBox()).height - layerHeight) < 1);
+  // 一像素窄图的手柄会重叠，明确向北边手柄分发指针，精确取图高的四分之一。
+  await cropLayer.evaluate(layer => {
+    const r = layer.getBoundingClientRect();
+    function fire(target, type, t) {
+      target.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 9,
+        clientX: r.x + r.width / 2, clientY: r.y + r.height * t }));
+    }
+    fire(layer.querySelector('[data-h="n"]'), "pointerdown", 0);
+    layer.dispatchEvent(new PointerEvent("pointerup", { pointerId: 10 }));
+    fire(layer, "pointermove", .25);
+    fire(layer, "pointerup", .25);
+  });
+  assert.ok(Math.abs((await cropRect.boundingBox()).height - layerHeight * .75) < 1);
+  const cropped = await save("裁剪并下载", "strip-cropped.png");
+  assert.deepEqual([cropped.readUInt32BE(16), cropped.readUInt32BE(20)], [1, 1800]);
+  assert.deepEqual(await sampleImage(cropped, [[0, 100], [0, 240], [0, 1250]]), expected);
+  await button("1:1").click();
+  const square = await save("裁剪并下载", "strip-cropped.png");
+  assert.deepEqual([square.readUInt32BE(16), square.readUInt32BE(20)], [1, 1]);
+
+  await load("redact", [thinFile]);
+  await button("纯黑遮挡").click();
+  const redaction = page.locator(".redact-layer");
+  await redaction.evaluate(layer => {
+    const r = layer.getBoundingClientRect();
+    const send = (type, t, pointerId = 8) => layer.dispatchEvent(new PointerEvent(type, { bubbles: true,
+      pointerId, clientX: r.x + r.width / 2, clientY: r.y + r.height * t }));
+    send("pointerdown", .4);
+    send("pointerdown", .1, 9);
+    send("pointerup", .2, 9);
+    send("pointermove", .6);
+    send("pointerup", .6);
+  });
+  assert.equal(await redaction.locator(".redact-box").count(), 1);
+  const maskedStrip = await save("打码并下载", "strip-redacted.png");
+  assert.deepEqual(await sampleImage(maskedStrip, [[0, 956], [0, 1200], [0, 1444]]),
+    [expected[1], [0, 0, 0, 255], expected[1]]);
+  console.log("单像素宽长图的裁剪位置、固定比例和打码内外边界通过");
+
+  await load("stitch", [thinFile]);
   // 即使防护回退，测试本身也不应分配超大画布。
   await page.evaluate(() => {
     window.largeAttempts = 0;

@@ -26,34 +26,32 @@ export function createCropOverlay(host, canvas, onchange) {
   /** 锁定比例，null = 自由 */
   let aspect = null;
 
-  /** 画布显示像素 / 视图像素（画布可能被 CSS 再缩放） */
-  const displayScale = () => {
-    const r = canvas.getBoundingClientRect();
-    const w = r.width || canvas.width || 1;
-    return w / source.width;
-  };
+  // 预览像素和 CSS 盒子分别取整，极细图的横纵缩放率可能相差数倍。
+  const displayScale = (r = canvas.getBoundingClientRect()) => ({
+    x: (r.width || canvas.width || 1) / source.width,
+    y: (r.height || canvas.height || 1) / source.height,
+  });
 
   const minSize = () => {
     const s = displayScale();
-    const m = Math.max(1, 16 / s);
-    return { w: Math.min(source.width, m), h: Math.min(source.height, m) };
+    return {
+      w: Math.min(source.width, Math.max(1, 16 / s.x)),
+      h: Math.min(source.height, Math.max(1, 16 / s.y)),
+    };
   };
 
   /** 等比后缩到画面内（只整体位移，不改比例） */
   const clampBox = (box) => {
     const min = minSize();
-    let w = Math.min(source.width, Math.max(min.w, box.w));
-    let h = Math.min(source.height, Math.max(min.h, box.h));
+    let w, h;
     if (aspect) {
-      // 超出画面时按比例退让，避免变形
-      if (w > source.width) {
-        w = source.width;
-        h = w / aspect;
-      }
-      if (h > source.height) {
-        h = source.height;
-        w = h * aspect;
-      }
+      // 能容纳的最大等比框可能小于手柄的最小显示尺寸。
+      const maxH = Math.min(source.height, source.width / aspect);
+      h = Math.min(maxH, Math.max(min.h, min.w / aspect, Math.min(box.h, box.w / aspect)));
+      w = h * aspect;
+    } else {
+      w = Math.min(source.width, Math.max(min.w, box.w));
+      h = Math.min(source.height, Math.max(min.h, box.h));
     }
     const x = Math.max(0, Math.min(box.x, source.width - w));
     const y = Math.max(0, Math.min(box.y, source.height - h));
@@ -81,10 +79,10 @@ export function createCropOverlay(host, canvas, onchange) {
     }
     layer.hidden = false;
     const s = displayScale();
-    const x1 = crop.x * s;
-    const y1 = crop.y * s;
-    const x2 = (crop.x + crop.w) * s;
-    const y2 = (crop.y + crop.h) * s;
+    const x1 = crop.x * s.x;
+    const y1 = crop.y * s.y;
+    const x2 = (crop.x + crop.w) * s.x;
+    const y2 = (crop.y + crop.h) * s.y;
 
     rect.style.left = `${x1}px`;
     rect.style.top = `${y1}px`;
@@ -106,14 +104,15 @@ export function createCropOverlay(host, canvas, onchange) {
 
   const toView = (e) => {
     const r = canvas.getBoundingClientRect();
-    const s = displayScale();
-    return { x: (e.clientX - r.left) / s, y: (e.clientY - r.top) / s };
+    const s = displayScale(r);
+    return { x: (e.clientX - r.left) / s.x, y: (e.clientY - r.top) / s.y };
   };
 
   const inside = (p) =>
     crop && p.x >= crop.x && p.x <= crop.x + crop.w && p.y >= crop.y && p.y <= crop.y + crop.h;
 
   layer.addEventListener("pointerdown", (e) => {
+    if (drag || e.button !== 0) return;
     const handle = e.target?.dataset?.h;
     const p = toView(e);
     e.preventDefault();
@@ -128,15 +127,20 @@ export function createCropOverlay(host, canvas, onchange) {
       crop = clampBox({ x: p.x, y: p.y, w: 1, h: 1 });
       commit();
     }
+    drag.pointerId = e.pointerId;
   });
 
   layer.addEventListener("pointermove", (e) => {
-    if (!drag) return;
+    if (!drag || drag.pointerId !== e.pointerId) return;
     const p = toView(e);
     const b = drag.box;
 
     if (drag.mode === "move") {
-      crop = clampBox({ x: b.x + (p.x - drag.start.x), y: b.y + (p.y - drag.start.y), w: b.w, h: b.h });
+      crop = {
+        ...b,
+        x: Math.max(0, Math.min(b.x + p.x - drag.start.x, source.width - b.w)),
+        y: Math.max(0, Math.min(b.y + p.y - drag.start.y, source.height - b.h)),
+      };
     } else if (drag.mode === "resize") {
       const h = drag.handle;
       let x1 = b.x;
@@ -172,8 +176,8 @@ export function createCropOverlay(host, canvas, onchange) {
     commit();
   });
 
-  const stop = () => {
-    drag = null;
+  const stop = (e) => {
+    if (drag?.pointerId === e.pointerId) drag = null;
   };
   layer.addEventListener("pointerup", stop);
   layer.addEventListener("pointercancel", stop);
@@ -204,8 +208,10 @@ export function createCropOverlay(host, canvas, onchange) {
     },
     /** 视图尺寸变化时重建整图框 */
     sync(dims, nextRect = null) {
+      drag = null;
       source = dims;
-      crop = nextRect ? clampBox(nextRect) : aspect ? centerBox(aspect) : { x: 0, y: 0, w: dims.width, h: dims.height };
+      // 已保存的裁剪可能小于当前显示下的拖动阈值，恢复时必须保持原样。
+      crop = nextRect ? { ...nextRect } : aspect ? centerBox(aspect) : { x: 0, y: 0, w: dims.width, h: dims.height };
       paint();
     },
     /** 画布尺寸变化后重绘（不改框） */
