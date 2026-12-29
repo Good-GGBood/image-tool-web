@@ -1,5 +1,5 @@
-// 仅在用户切换到「相同文件」后读取原文件。先分大小和开头，最终核对所有剩余字节。
-const HEAD = 512;
+// 仅在用户切换到「相同文件」后读取原文件。先分大小与首尾，最终核对所有剩余字节。
+const SAMPLE = 512;
 const CHUNK = 256 * 1024;
 
 async function bytes(file, from, to, signal) {
@@ -10,10 +10,15 @@ async function bytes(file, from, to, signal) {
   return new Uint8Array(buffer);
 }
 
-async function sameTail(a, b, signal) {
+async function sample(file, from, to, signal) {
+  if (from >= to) return "";
+  return String.fromCharCode(...await bytes(file, from, to, signal));
+}
+
+async function sameBody(a, b, until, signal) {
   if (a === b) return true;
-  for (let offset = HEAD; offset < a.size; offset += CHUNK) {
-    const end = Math.min(a.size, offset + CHUNK);
+  for (let offset = SAMPLE; offset < until; offset += CHUNK) {
+    const end = Math.min(until, offset + CHUNK);
     const left = await bytes(a, offset, end, signal);
     const right = await bytes(b, offset, end, signal);
     for (let i = 0; i < left.length; i++) if (left[i] !== right[i]) return false;
@@ -39,28 +44,37 @@ export async function sameFiles(files, { signal, onProgress } = {}) {
   const candidates = [...sizes.values()].filter(batch => batch.length > 1);
   const total = candidates.reduce((n, batch) => n + batch.length, 0);
   for (const batch of candidates) {
+    const size = files[batch[0]].size;
     const byHead = new Map();
     for (const i of batch) {
-      const file = files[i];
-      const head = await bytes(file, 0, Math.min(HEAD, file.size), signal);
-      const key = String.fromCharCode(...head);
-      if (!byHead.has(key)) byHead.set(key, []);
-      const groups = byHead.get(key);
-      let match;
-      for (const group of groups) {
-        if (await sameTail(files[group[0]], file, signal)) {
-          match = group;
-          break;
+      const head = await sample(files[i], 0, Math.min(SAMPLE, size), signal);
+      if (!byHead.has(head)) byHead.set(head, []);
+      byHead.get(head).push(i);
+    }
+    for (const indices of byHead.values()) {
+      // 仅在多个同头文件可能两两反复读取时加读尾部。已比较的首尾不再读取。
+      const until = indices.length > 2 ? Math.max(SAMPLE, size - SAMPLE) : size;
+      const byTail = new Map();
+      for (const i of indices) {
+        const tail = await sample(files[i], until, size, signal);
+        if (!byTail.has(tail)) byTail.set(tail, []);
+        const groups = byTail.get(tail);
+        let match;
+        for (const group of groups) {
+          if (await sameBody(files[group[0]], files[i], until, signal)) {
+            match = group;
+            break;
+          }
         }
+        if (match) {
+          if (match.length === 1) duplicates.push(match);
+          match.push(i);
+        } else {
+          groups.push([i]);
+        }
+        onProgress?.(++done, total);
+        signal?.throwIfAborted();
       }
-      if (match) {
-        if (match.length === 1) duplicates.push(match);
-        match.push(i);
-      } else {
-        groups.push([i]);
-      }
-      onProgress?.(++done, total);
-      signal?.throwIfAborted();
     }
   }
   duplicates.sort((a, b) => b.length - a.length || a[0] - b[0]);
