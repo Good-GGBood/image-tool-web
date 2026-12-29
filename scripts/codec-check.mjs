@@ -110,7 +110,8 @@ try {
   assert.equal(downloads, 0);
   assert.deepEqual(await page.evaluate(() => window.codecWorkers), { started: 1, completed: 0, stopped: 1 });
   await page.evaluate(() => { window.holdEncoding = false; });
-  const gif = await readGifFrames(await download(gifButton));
+  const gifBytes = await download(gifButton);
+  const gif = await readGifFrames(gifBytes);
   assert.equal(gif.loop, 3);
   assert.deepEqual(gif.frames.map(f => f.delay), [14, 14]);
   assert.deepEqual(Array.from(gif.frames[0].data), [0, 0, 0, 0]);
@@ -217,7 +218,7 @@ try {
   await side.getByRole("button", { name: "重新算一遍" }).click();
   await jpegButton.waitFor();
   assert.deepEqual(await page.evaluate(() => window.codecWorkers), stats);
-  await checkSplitAnimations(page);
+  await checkSplitAnimations(page, { gifBytes, download, decode });
   assert.deepEqual(errors, []);
   console.log("JPEG 切图、输出像素、取消与无 Worker 回退通过");
 } finally {

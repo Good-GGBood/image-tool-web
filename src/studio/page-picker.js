@@ -10,7 +10,7 @@ export function pagePicker(help, onInput, kind = "页码") {
   });
   const note = el("div.hint#page-order-note", { role: "status" });
   const node = el("div.stack", {}, field("导出" + kind, input), note);
-  function read(count) {
+  function read(count, sample) {
     let order = [];
     let error = "";
     try {
@@ -18,10 +18,11 @@ export function pagePicker(help, onInput, kind = "页码") {
     } catch (err) {
       error = err.message;
     }
+    if (sample && !error) order = sample(order);
     input.setCustomValidity(error);
     input.setAttribute("aria-invalid", String(Boolean(error)));
     note.classList.toggle("is-bad", Boolean(error));
-    note.textContent = error || (input.value.trim()
+    note.textContent = error || (input.value.trim() || order.length !== count
       ? "导出顺序 " + order.slice(0, 10).map(i => i + 1).join(" → ") + (order.length > 10 ? " …" : "")
       : help + "可倒序，如 5-3,1。重复" + kind + "只取第一次。");
     return order;

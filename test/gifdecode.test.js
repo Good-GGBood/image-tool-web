@@ -3,7 +3,7 @@ import test from "node:test";
 
 import * as omggifNs from "omggif";
 import { encodeAnimatedGif } from "../src/core/anim.js";
-import { readGifFrames, totalSeconds, MAX_FRAMES } from "../src/core/gifdecode.js";
+import { openGif, readGifFrames, totalSeconds, MAX_FRAMES } from "../src/core/gifdecode.js";
 
 const { GifWriter } = omggifNs.GifWriter ? omggifNs : omggifNs.default;
 
@@ -80,6 +80,28 @@ function handMade(width, height, frames) {
   for (const f of frames) writer.addFrame(f.x, f.y, f.w, f.h, f.index, f.opts);
   return buf.slice(0, writer.end());
 }
+
+test("按需解码共用像素缓冲，恢复到局部更新前，可在中止后重新取帧", async () => {
+  const opts = { palette: [0xff0000, 0x00ff00], delay: 10, disposal: 1 };
+  const image = await openGif(handMade(4, 2, [
+    { x: 0, y: 0, w: 4, h: 2, index: new Array(8).fill(0), opts },
+    { x: 0, y: 0, w: 2, h: 2, index: [1,1,1,1], opts: { ...opts, disposal: 3 } },
+    { x: 2, y: 0, w: 2, h: 2, index: [1,1,1,1], opts },
+  ]));
+  assert.equal(image.frames.length, 3);
+  assert.ok(image.frames.every(f => !f.data));
+  const controller = new AbortController();
+  const stream = image.pixels(3, controller.signal);
+  const first = stream.next().value;
+  assert.deepEqual([...first.slice(0, 4)], [255, 0, 0, 255]);
+  assert.equal(stream.next().value, first);
+  assert.deepEqual([...first.slice(0, 4)], [0, 255, 0, 255]);
+  controller.abort();
+  assert.throws(() => stream.next(), { name: "AbortError" });
+  const full = Array.from(image.pixels(), data => data.slice());
+  assert.deepEqual([...full[2].slice(0, 4)], [255, 0, 0, 255]);
+  assert.deepEqual([...full[2].slice(8, 12)], [0, 255, 0, 255]);
+});
 
 test("透明像素不覆盖底下的内容（dispose 1 的局部帧）", async () => {
   // 第一帧整幅红；第二帧只重画右上四分之一，且不带透明 → 左下应该还是红

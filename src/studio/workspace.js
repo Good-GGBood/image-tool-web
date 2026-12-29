@@ -1065,8 +1065,12 @@ export function createWorkspace(host) {
       const more = errors.length > 1 ? "，另有 " + (errors.length - 1) + " 张读取失败" : "";
       toast(errors[0] + more, { type: "error", ttl: 5000 });
     }
-    if (!added.length) return [];
+    return ws.appendImages(added);
+  };
 
+  // 普通导入和拆帧共用一次性入列逻辑。调用后由工作区持有这些已解码的位图。
+  ws.appendImages = (added) => {
+    if (!added.length) return [];
     const first = ws.docs.length;
     parkDoc(); // 新图会把当前这张挤下去，先把它的参数存好（以前这一步直接丢掉了）
     for (const doc of added) doc.importIndex = importIndex++;
