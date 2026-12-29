@@ -93,6 +93,7 @@ export function copyEditPanel(ws) {
       }
 
       function refresh() {
+        review.hidden = true;
         const active = ws.doc;
         const { labels } = describeActive(ws, effectDefaults(), { forCopy: true });
         const crop = active && ws.state ? ws.state.crop : null;
@@ -151,12 +152,30 @@ export function copyEditPanel(ws) {
       goBtn.dataset.ownState = "1";
       goBtn.disabled = true;
 
-      const revertBtn = ghostBtn("撤掉上次套的", () => {
-        const n = ws.revertCopy();
-        if (!n) return;
-        ws.toast(`已把 ${n} 张还原成套之前的样子`, { type: "ok", ttl: 3200 });
-        revertBtn.disabled = true;
+      function restore(discardLater) {
+        const n = ws.revertCopy({ discardLater });
+        if (n) ws.toast(`已把 ${n} 张还原成套之前的样子`, { type: "ok", ttl: 3200 });
         refresh();
+      }
+      const message = el("p.hint", { role: "status", style: { overflowWrap: "anywhere" } });
+      const cancel = ghostBtn("保留现状", () => {
+        review.hidden = true;
+        revertBtn.focus();
+      });
+      const unchanged = ghostBtn("只还原未再编辑的图片", () => restore(false));
+      const discard = ghostBtn("放弃后续修改", () => restore(true));
+      const review = el("div.stack", { hidden: true }, message, cancel, unchanged, discard);
+      const revertBtn = ghostBtn("撤掉上次套的", () => {
+        const { total, changed } = ws.reviewCopy();
+        if (!changed.length) return restore(false);
+        const safe = total - changed.length;
+        const names = changed.slice(0, 3).join("、") + (changed.length > 3 ? "等" : "");
+        message.textContent = `${names} 共 ${changed.length} 张在套用后有新编辑。全部还原会丢失这些修改和重做记录。`;
+        unchanged.hidden = !safe;
+        unchanged.textContent = `只还原未再编辑的 ${safe} 张`;
+        discard.textContent = `放弃后续修改，还原 ${total} 张`;
+        review.hidden = false;
+        cancel.focus();
       });
       revertBtn.disabled = !ws.canRevertCopy();
 
@@ -192,7 +211,7 @@ export function copyEditPanel(ws) {
             hint("套用后，底部缩略图旁会出现标记。可整批撤销最近一次套用。"),
           ),
           group("位置类", geometryField, keepField, protection),
-          group("开始", goBtn, revertBtn),
+          group("开始", goBtn, revertBtn, review),
         ],
         dispose() {
           offDocs();

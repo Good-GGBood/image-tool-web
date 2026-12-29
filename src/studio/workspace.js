@@ -794,7 +794,7 @@ export function createWorkspace(host) {
       const r = remapSnapshot(snap, from, { width: d.width, height: d.height }, { geometry, keepRegions, target: d.snap });
       r.dropped.forEach((x) => dropped.add(x));
       // 套之前的样子记一份：面板上「撤掉上次套的」用它整批还原（含各自原来的撤销栈）
-      undo.push({ d, prev: { snap: d.snap, hist: d.hist, edited: Boolean(d.edited) } });
+      undo.push({ d, applied: r.snap, prev: { snap: d.snap, hist: d.hist, edited: Boolean(d.edited) } });
       d.snap = r.snap;
       // 这张自己的撤销栈从"套用参数"这一步起步，之后接着改照常记步
       const h = createHistory();
@@ -809,22 +809,38 @@ export function createWorkspace(host) {
     return { ok: true, count, dropped: [...dropped] };
   };
 
-  /**
-   * 整批撤掉上一次「套用参数」：每张回到套之前的样子（原来的参数、原来的撤销栈）。
-   * @returns {number} 撤了几张
-   */
-  ws.revertCopy = () => {
+  // 即便已经撤回到套用时那一步，也要保护后续可重做的操作。
+  // 还要检查首步本身，历史达到上限后原来的第一步可能已被移出。
+  const hasLaterEdits = ({ d, applied }) => d.hist?.size() !== 1 || d.hist.current() !== applied;
+  ws.reviewCopy = () => {
+    if (lastCopy.some(item => item.d === ws.doc) && (commitTimer || queued || paintFrame)) ws.commit(true);
+    return { total: lastCopy.length, changed: lastCopy.filter(hasLaterEdits).map(item => item.d.file.name) };
+  };
+
+  /** 还原旧快照和各自的撤销栈。只有显式确认后才允许放弃后续修改。 */
+  ws.revertCopy = ({ discardLater = false } = {}) => {
+    ws.reviewCopy();
     let n = 0;
-    for (const { d, prev } of lastCopy) {
+    const kept = [];
+    let reload = false;
+    for (const item of lastCopy) {
+      const { d, prev } = item;
       if (!ws.docs.includes(d)) continue;
+      if (!discardLater && hasLaterEdits(item)) {
+        kept.push(item);
+        continue;
+      }
       d.snap = prev.snap;
       d.hist = prev.hist;
       d.edited = prev.edited;
-      // 套完可能已经点开其中一张在看了：它就是当前这张，光改存档看不见，得当场装回来
-      if (d === ws.doc) adoptDoc();
+      if (d === ws.doc) reload = true;
       n += 1;
     }
-    lastCopy = [];
+    lastCopy = kept;
+    if (reload) {
+      adoptDoc();
+      autosaveNow();
+    }
     renderList();
     emit("docs", { docs: ws.docs, index: ws.active });
     return n;
