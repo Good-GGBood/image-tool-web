@@ -33,6 +33,13 @@ test("ico: 偏移量递增，第一张紧跟目录表末尾", () => {
 	assert.deepEqual(entries.map((e) => e.bits), [32, 32]);
 });
 
+test("ico: 拒绝目录无法表达的尺寸和空数据", () => {
+	for (const size of [0, 1.5, 257, 512]) {
+		assert.throws(() => buildIco([{ width: size, height: size, png: png(8) }]), /宽高/);
+	}
+	assert.throws(() => buildIco([{ width: 32, height: 32, png: png(0) }]), /PNG/);
+});
+
 test("ico: 256 用 0 表示（1 字节存不下 256）", () => {
 	const ico = buildIco([
 		{ width: 256, height: 256, png: png(8) },

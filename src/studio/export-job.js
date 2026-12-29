@@ -6,7 +6,8 @@ import { download } from "./workspace.js";
 export function exportJob(ws, { title, minDocs = 1, maxDocs = Infinity, enabled = () => true, valid, execute }) {
   let active = null;
   let disposed = false;
-  const button = primaryBtn(title, start);
+  const label = typeof title === "function" ? title : () => title;
+  const button = primaryBtn(label(), start);
   button.dataset.ownState = "true";
   const progress = el("div.hint.export-progress", { role: "status", hidden: true });
 
@@ -19,7 +20,7 @@ export function exportJob(ws, { title, minDocs = 1, maxDocs = Infinity, enabled 
   }
   function sync() {
     button.disabled = disposed || (!active && !ready());
-    button.lastChild.textContent = active ? "取消导出" : title;
+    button.lastChild.textContent = active ? "取消导出" : label();
   }
   function finish(controller) {
     if (active !== controller) return;

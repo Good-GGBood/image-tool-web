@@ -54,9 +54,17 @@
   display: none;
 }
 
+.icon-preview .icon-size {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: #f8fafc;
+}
 .icon-preview canvas {
   display: block;
-  image-rendering: pixelated;
+  max-width: 64px;
+  height: auto;
   border-radius: 2px;
   background: transparent;
 }

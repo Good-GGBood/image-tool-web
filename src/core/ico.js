@@ -22,11 +22,19 @@ function u32(view, at, value) {
 export function buildIco(entries) {
 	if (!entries.length) throw new Error("至少要有一张图");
 
+	if (entries.length > 65535) throw new RangeError("ICO 目录项过多");
+	for (const { width, height, png } of entries) {
+		if (![width, height].every(n => Number.isInteger(n) && n >= 1 && n <= 256)) {
+			throw new RangeError("ICO 图标宽高应在 1 到 256 之间");
+		}
+		if (!(png instanceof Uint8Array) || !png.length) throw new Error("缺少图标 PNG 数据");
+	}
 	const header = 6;
 	const dir = 16 * entries.length;
 	let offset = header + dir;
 	const total = offset + entries.reduce((sum, e) => sum + e.png.byteLength, 0);
 
+	if (total > 0xffffffff) throw new RangeError("ICO 文件过大");
 	const buffer = new ArrayBuffer(total);
 	const view = new DataView(buffer);
 	const bytes = new Uint8Array(buffer);

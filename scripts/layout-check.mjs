@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { launchBrowser, studioUrl } from "./browser.mjs";
+import { checkIcons } from "./icon-check.mjs";
 import { zipEntries } from "./zip-entries.mjs";
 
 const browser = await launchBrowser();
@@ -607,6 +608,7 @@ try {
   assert.deepEqual([wideAtlas.readUInt32BE(16), wideAtlas.readUInt32BE(20)], [16384, 64]);
   assert.deepEqual(await sampleImage(wideAtlas, [[16383, 32]]), [[0,128,0,255]]);
   console.log("超宽雪碧图拦截、按建议缩小和最右像素通过");
+  await checkIcons({ page, side, load, docs, button, range, cancel, save, sampleImage, red, blue });
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();

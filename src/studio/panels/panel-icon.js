@@ -1,16 +1,15 @@
-// 版式：favicon。一张图出多档尺寸的 .ico，顺带给出各档 PNG 预览。
-//
-// 为什么要自己拼 ICO：.ico 只是一张目录表加若干张图，Vista 之后目录项里能直接放 PNG，
-// 所以不用写 BMP + AND 掩码。拼装逻辑在 src/core/ico.js，这里只负责把图缩到各档尺寸。
-
+// ICO 与网站图标包共用同一组小尺寸 PNG，ICO 内不写入超过 256 像素的图标。
 import { el } from "../../ui/dom.js";
 import { makeCanvas, ctx2d, encodeCanvas } from "../../core/encode.js";
-import { buildIco } from "../../core/ico.js";
+import { DEFAULT, SIZES, buildIco } from "../../core/ico.js";
 import { baseName, formatBytes, stripExt } from "../../core/format.js";
-import { field, group, chips, slider, primaryBtn, statRow, hint } from "../controls.js";
-import { download, currentCanvas } from "../workspace.js";
+import { field, group, chips, slider, seg, statRow, hint } from "../controls.js";
+import { currentCanvas } from "../workspace.js";
+import { exportJob } from "../export-job.js";
+import { outputSize } from "../../core/transform.js";
+import { createZip } from "../../core/zip.js";
 
-const ALL_SIZES = [16, 24, 32, 48, 64, 128, 256];
+const EXTRA = [180, 192, 512];
 const BG = [["transparent", "透明"], ["#ffffff", "白底"], ["#000000", "黑底"]];
 
 /** 把任意比例的图放进正方形：等比缩放居中，留白由 bg 填 */
@@ -25,41 +24,77 @@ function iconCanvas(src, size, opts) {
   }
 
   const inner = Math.max(1, Math.round(size * (1 - opts.pad * 2)));
-  const k = Math.min(inner / src.width, inner / src.height);
-  const dw = Math.max(1, Math.round(src.width * k));
-  const dh = Math.max(1, Math.round(src.height * k));
+  const sw = opts.cover ? Math.min(src.width, src.height) : src.width;
+  const sh = opts.cover ? sw : src.height;
+  const k = Math.min(inner / sw, inner / sh);
+  const dw = Math.max(1, Math.round(sw * k));
+  const dh = Math.max(1, Math.round(sh * k));
   const dx = Math.round((size - dw) / 2);
   const dy = Math.round((size - dh) / 2);
 
-  // 小尺寸上圆角会吃掉大量像素，16px 不裁
-  const radius = size >= 32 ? Math.round(size * opts.radius) : 0;
+  // 圆角以图片实际落点为准，留白不改变取景。16 和 24 像素保留细节。
+  const radius = size >= 32 ? Math.round(Math.min(dw, dh) * opts.radius) : 0;
   if (radius > 0) {
     ctx.save();
     ctx.beginPath();
-    if (typeof ctx.roundRect === "function") ctx.roundRect(0, 0, size, size, radius);
+    if (typeof ctx.roundRect === "function") ctx.roundRect(dx, dy, dw, dh, radius);
     else ctx.rect(0, 0, size, size);
     ctx.clip();
   }
   ctx.imageSmoothingQuality = "high";
-  ctx.drawImage(src, 0, 0, src.width, src.height, dx, dy, dw, dh);
+  ctx.drawImage(src, (src.width - sw) / 2, (src.height - sh) / 2, sw, sh, dx, dy, dw, dh);
   if (radius > 0) ctx.restore();
 
   return canvas;
 }
 
+function sizesFor(opts) {
+  return opts.bundle ? [...opts.sizes, ...EXTRA].sort((a, b) => a - b) : opts.sizes;
+}
+
+async function packIcons(ico, files, signal) {
+  const icons = files.map(({ size }) => ({
+    src: "icon-" + size + ".png", sizes: size + "x" + size, type: "image/png",
+  }));
+  const usage = [
+    "请将图标复制到网站目录，并根据页面位置调整下列相对路径。",
+    "将需要的标签放到网页 <head> 中。",
+    "",
+    '<link rel="icon" href="./favicon.ico">',
+    ...icons.map(i => `<link rel="icon" type="image/png" sizes="${i.sizes}" href="./${i.src}">`),
+    "",
+    "icons.json 中的 icons 数组可合并到现有 Web 应用清单中。",
+    "图标路径相对于清单文件，请保留自己的应用名称和其他设置。",
+  ].join("\n");
+  return createZip([
+    { name: "favicon.ico", blob: ico },
+    ...files.map(({ png }, i) => ({ name: icons[i].src, blob: new Blob([png], { type: "image/png" }) })),
+    { name: "icons.json", blob: new Blob([JSON.stringify({ icons }, null, 2)], { type: "application/json" }) },
+    { name: "使用说明.txt", blob: new Blob([usage], { type: "text/plain;charset=utf-8" }) },
+  ], { signal });
+}
+
 export function iconPanel(ws) {
   return {
     title: "favicon",
-    desc: "一张图出多档尺寸的 .ico。勾选要哪几档，生成后直接给网站用。",
+    desc: "用当前成品制作多尺寸 ICO，或打包下载 ICO、PNG 和网页引用示例。",
     build() {
-      const opts = { sizes: [16, 32, 48, 256], pad: 0.06, radius: 0.2, bg: "transparent" };
+      const opts = { sizes: [...DEFAULT.sizes], pad: 0.06, radius: 0.2, bg: "transparent", cover: false, bundle: false };
 
       const preview = el("div.icon-preview");
       const stats = el("div.stats");
-      let full = null;
+      let sample = null;
+      const mode = seg([[false, "仅 ICO"], [true, "网站图标包"]], false, bundle => {
+        opts.bundle = bundle;
+        refresh();
+      });
+      const fit = seg([[false, "完整显示"], [true, "居中裁方"]], false, cover => {
+        opts.cover = cover;
+        refresh();
+      });
 
       const sizeBox = el("div.chips");
-      const sizeBtns = ALL_SIZES.map((size) => {
+      const sizeBtns = SIZES.map((size) => {
         const on = opts.sizes.includes(size);
         const b = el("button.chip", { type: "button", text: `${size}`, "aria-pressed": String(on) });
         b.addEventListener("click", () => {
@@ -85,76 +120,85 @@ export function iconPanel(ws) {
       const bgSeg = chips(BG, opts.bg, (v) => { opts.bg = v; refresh(); });
 
       function refresh() {
+        job.cancel();
         preview.replaceChildren();
         stats.replaceChildren();
-
-        if (!ws.doc) {
-          stats.append(statRow("提示", "先选一张图片"));
+        if (!ws.doc || !opts.sizes.length) {
+          stats.append(statRow("提示", ws.doc ? "至少勾选一档 ICO 尺寸" : "先选一张图片"));
           return;
         }
-
-        if (!opts.sizes.length) {
-          stats.append(statRow("提示", "至少勾选一档尺寸"));
-          preview.append(el("span.hint", { text: "没勾尺寸就没什么可生成的。" }));
-          return;
-        }
-
-        full ||= currentCanvas(ws);
-        // 只预览小档：大档在侧栏里看不出差别，白占地方
-        const shown = opts.sizes.filter((s) => s <= 64);
-        for (const size of (shown.length ? shown : [opts.sizes])) {
-          const src = iconCanvas(full, size, opts);
-          const box = el("canvas", { width: String(size), height: String(size), title: `${size} × ${size}` });
+        sample ??= currentCanvas(ws, 512);
+        for (const size of sizesFor(opts)) {
+          const src = iconCanvas(sample, size, opts);
+          const box = el("canvas", { width: size, height: size, title: size + " × " + size });
           ctx2d(box).drawImage(src, 0, 0);
-          preview.append(box);
+          src.width = src.height = 0;
+          preview.append(el("span.icon-size", {}, box, el("span", { text: size + " px" })));
         }
-
+        const size = outputSize(ws.state);
         stats.append(
-          statRow("尺寸档", `${opts.sizes.length} 档：${opts.sizes.join(" / ")}`),
-          statRow("原图", `${full.width} × ${full.height}`),
-          statRow("留白", `${Math.round(opts.pad * 100)}%`),
+          statRow("ICO 尺寸档", opts.sizes.length + " 档"),
+          statRow("编辑后尺寸", size.width + " × " + size.height),
+          statRow("留白", Math.round(opts.pad * 100) + "%"),
         );
+        if (opts.bundle) stats.append(statRow("独立 PNG", sizesFor(opts).length + " 张"));
       }
 
-      async function run() {
-        if (!ws.doc) return;
-        if (!opts.sizes.length) { ws.toast("至少勾选一档尺寸", { type: "error" }); return; }
-        runBtn.disabled = true;
-        try {
-          full ||= currentCanvas(ws);
-          const entries = [];
-          for (const size of opts.sizes) {
-            const blob = await encodeCanvas(iconCanvas(full, size, opts), { format: "png" });
-            entries.push({ width: size, height: size, png: new Uint8Array(await blob.arrayBuffer()) });
+      const job = exportJob(ws, {
+        title: () => opts.bundle ? "下载网站图标包 ZIP" : "生成并下载 .ico",
+        enabled: () => !!opts.sizes.length,
+        async execute({ signal, update }) {
+          const config = { ...opts, sizes: [...opts.sizes] };
+          const sizes = sizesFor(config);
+          const base = stripExt(baseName(ws.doc.file.name)) || "image";
+          const files = [];
+          const full = currentCanvas(ws);
+          try {
+            for (const size of sizes) {
+              signal.throwIfAborted();
+              update("正在生成 " + size + " × " + size + " 图标");
+              const canvas = iconCanvas(full, size, config);
+              try {
+                const blob = await encodeCanvas(canvas, { format: "png" });
+                signal.throwIfAborted();
+                files.push({ size, png: new Uint8Array(await blob.arrayBuffer()) });
+              } finally {
+                canvas.width = canvas.height = 0;
+              }
+            }
+          } finally {
+            full.width = full.height = 0;
           }
-          const bytes = buildIco(entries);
-          const name = `${stripExt(baseName(ws.doc.file?.name || "image")) || "image"}.ico`;
-          download(new Blob([bytes], { type: "image/x-icon" }), name);
-          stats.append(statRow("ICO 体积", formatBytes(bytes.byteLength)));
-          ws.status.done(`${name} · ${formatBytes(bytes.byteLength)}`);
-        } catch (err) {
-          ws.toast(`生成失败：${err.message}`, { type: "error" });
-        } finally {
-          runBtn.disabled = false;
-        }
+          signal.throwIfAborted();
+          const entries = files.filter(f => config.sizes.includes(f.size))
+            .map(({ size, png }) => ({ width: size, height: size, png }));
+          const ico = new Blob([buildIco(entries)], { type: "image/x-icon" });
+          const blob = config.bundle ? await packIcons(ico, files, signal) : ico;
+          const name = base + (config.bundle ? "-icons.zip" : ".ico");
+          return { blob, name, note: name + " · " + formatBytes(blob.size) };
+        },
+      });
+
+      function release() {
+        if (sample) sample.width = sample.height = 0;
+        sample = null;
       }
-
-      const runBtn = primaryBtn("生成并下载 .ico", run);
-
-      const onImage = () => { full = null; refresh(); };
-      const offLoad = ws.on("load", onImage);
-      const offSelect = ws.on("select", onImage);
+      const off = ws.on("history", change => {
+        if (!change.switchedDoc) return;
+        release();
+        refresh();
+      });
       refresh();
-
       return {
+        keepOnDocChange: true,
         nodes: [
-          group("预览", preview),
-          group("尺寸", sizeBox, hint("16/32 给浏览器标签页，48 给桌面快捷方式，256 给应用图标。")),
-          group("外观", field("留白", padInput.input, padInput.out), field("圆角", radiusInput.input, radiusInput.out), field("底色", bgSeg)),
-          group("结果", stats),
-          group("带走", runBtn, hint("ICO 里每档都是一张 PNG —— Vista 之后 Windows 原生认这种写法。")),
+          group("输出内容", mode, hint("网站图标包包括 ICO、各档 PNG、icons.json 和引用示例。另附 180、192、512 像素 PNG。")),
+          group("ICO 尺寸", sizeBox),
+          group("预览", preview, hint("大于 64 像素的预览缩小显示。16 和 24 像素不裁圆角。")),
+          group("外观", fit, field("留白", padInput.input, padInput.out), field("圆角", radiusInput.input, radiusInput.out), field("底色", bgSeg)),
+          group("下载", stats, job.progress, job.button),
         ],
-        dispose() { offLoad(); offSelect(); },
+        dispose() { off(); release(); job.dispose(); },
       };
     },
   };

@@ -26,6 +26,7 @@ const KEYWORDS = {
   gifsplit: ["GIF 分解", "GIF 提取帧"],
   apngsplit: ["APNG 分解", "APNG 提取帧"],
   idphoto: ["一寸照", "二寸照"],
+  icon: ["网站图标", "应用图标", "转 ICO", "标签页图标"],
   socialsize: ["头像", "公众号封面", "手机壁纸", "桌面壁纸", "小红书竖版", "视频封面"],
 };
 
