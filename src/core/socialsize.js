@@ -33,6 +33,8 @@ export const DEFAULT = {
   keys: ["wechatCover", "xhs", "square", "yt"],
   fit: "cover",
   anchor: 50,
+  anchorX: 50,
+  transparent: false,
   bg: "#ffffff",
   guides: true,
 };
@@ -60,7 +62,7 @@ export function groupList() {
   return GROUPS.map((name) => ({ name, items: PLATFORMS.filter((p) => p.group === name) }));
 }
 
-/** 把任意输入理成合法的选项：未知平台丢掉、顺序按表来、至少留一个 */
+/** 把任意输入理成合法的选项：未知平台丢掉，顺序按表来。明确取消全部时保留空列表 */
 export function normalize(opts = {}) {
   const o = opts ?? {};
   const raw = Array.isArray(o.keys) ? o.keys : DEFAULT.keys;
@@ -70,9 +72,11 @@ export function normalize(opts = {}) {
   const fit = FITS.some(([k]) => k === o.fit) ? o.fit : DEFAULT.fit;
   const bg = typeof o.bg === "string" && /^#[0-9a-f]{6}$/i.test(o.bg) ? o.bg : DEFAULT.bg;
   return {
-    keys: keys.length ? keys : [DEFAULT.keys[0]],
+    keys: keys.length || !raw.length ? keys : [DEFAULT.keys[0]],
     fit,
     anchor,
+    anchorX: clamp(Math.round(num(o.anchorX, DEFAULT.anchorX)), 0, 100),
+    transparent: o.transparent === true,
     bg,
     guides: o.guides !== false,
   };
@@ -85,10 +89,10 @@ export function pickedOf(opts = {}) {
 
 /**
  * 一张源图放进某个平台尺寸里，返回取源区域与落点（都是目标画布坐标）。
- * cover：先按「填满」算缩放，再裁掉多出来的那一条，纵向位置由 anchor 定；
+ * cover：先按「填满」算缩放，再裁掉多出来的那一条，横向位置由 anchorX 定，纵向位置由 anchor 定；
  * contain：先按「放得下」算缩放，居中放，四周留白。
  */
-export function planOf(sourceWidth, sourceHeight, spec, { fit = "cover", anchor = 50 } = {}) {
+export function planOf(sourceWidth, sourceHeight, spec, { fit = "cover", anchor = 50, anchorX = 50 } = {}) {
   const sw0 = Math.max(1, Math.floor(num(sourceWidth, 1)));
   const sh0 = Math.max(1, Math.floor(num(sourceHeight, 1)));
   const tw = Math.max(1, Math.round(num(spec?.width, 1)));
@@ -110,7 +114,7 @@ export function planOf(sourceWidth, sourceHeight, spec, { fit = "cover", anchor 
   const k = Math.max(tw / sw0, th / sh0);
   const cw = Math.min(sw0, Math.max(1, Math.round(tw / k)));
   const ch = Math.min(sh0, Math.max(1, Math.round(th / k)));
-  const sx = clamp(Math.round((sw0 - cw) / 2), 0, sw0 - cw);
+  const sx = Math.round((sw0 - cw) * (clamp(num(anchorX, 50), 0, 100) / 100));
   const sy = clamp(Math.round((sh0 - ch) * a), 0, sh0 - ch);
   return {
     width: tw, height: th,

@@ -26,17 +26,16 @@ export function ctx2d(canvas) {
   return ctx;
 }
 
-export function canvasToBlob(canvas, type, quality) {
-  if (typeof canvas.convertToBlob === "function") {
-    return canvas.convertToBlob({ type, quality });
+export async function canvasToBlob(canvas, type, quality) {
+  const blob = typeof canvas.convertToBlob === "function"
+    ? await canvas.convertToBlob({ type, quality })
+    : await new Promise(resolve => canvas.toBlob(resolve, type, quality));
+  if (!blob?.size) throw new Error("导出失败，可能是尺寸超出浏览器上限");
+  // 某些浏览器遇到不支持的格式会返回 PNG，直接保存会让扩展名与内容不符。
+  if (type && blob.type !== type) {
+    throw new Error("浏览器未能按 " + type + " 编码，请选择其他格式");
   }
-  return new Promise((res, rej) => {
-    canvas.toBlob(
-      (b) => (b ? res(b) : rej(new Error("导出失败，可能是尺寸超出浏览器上限"))),
-      type,
-      quality,
-    );
-  });
+  return blob;
 }
 
 // WASM 兜底：不支持原生 AVIF 编码的浏览器（Safari 16.3 及更早、老 Firefox），
@@ -78,8 +77,13 @@ export async function encodeCanvas(canvas, { format = "jpeg", quality = 0.85, ba
     return wasmAvifEncode(canvas, quality);
   }
 
-  if (format === "jpeg" || background) canvas = flatten(canvas, background);
-  return canvasToBlob(canvas, type, q);
+  if (format !== "jpeg" && !background) return canvasToBlob(canvas, type, q);
+  const opaque = flatten(canvas, background);
+  try {
+    return await canvasToBlob(opaque, type, q);
+  } finally {
+    opaque.width = opaque.height = 1;
+  }
 }
 
 function flatten(canvas, background) {
@@ -171,9 +175,13 @@ export async function encodeOutput(canvas, { format, quality, targetBytes, signa
   }
   // 同一幅 JPEG 只需铺一次白底，避免每次试质量都分配一张全尺寸画布。
   const jpeg = format === "jpeg" ? flatten(canvas) : null;
-  return encodeToTarget(
-    q => jpeg ? canvasToBlob(jpeg, MIME.jpeg, q) : encodeCanvas(canvas, { format, quality: q }),
-    targetBytes,
-    { steps: format === "avif" ? 3 : 6, signal },
-  );
+  try {
+    return await encodeToTarget(
+      q => jpeg ? canvasToBlob(jpeg, MIME.jpeg, q) : encodeCanvas(canvas, { format, quality: q }),
+      targetBytes,
+      { steps: format === "avif" ? 3 : 6, signal },
+    );
+  } finally {
+    if (jpeg) jpeg.width = jpeg.height = 1;
+  }
 }

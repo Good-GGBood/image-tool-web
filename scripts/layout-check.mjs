@@ -463,6 +463,84 @@ try {
   const [white] = await sampleImage(jpg, [[1, 12]]);
   assert.ok(white.every(value => value > 225));
   console.log("拼接的顺序、命名、成品长边、透明留白、JPEG 白底和取消通过");
+  const halves = await page.evaluate(() => {
+    const c = document.createElement("canvas");
+    c.width = 200;
+    c.height = 100;
+    const ctx = c.getContext("2d");
+    ctx.fillStyle = "red";
+    ctx.fillRect(0, 0, 100, 100);
+    ctx.fillStyle = "blue";
+    ctx.fillRect(100, 0, 100, 100);
+    return c.toDataURL().split(",")[1];
+  });
+  await load("socialsize", [{ name: "halves.png", mimeType: "image/png", buffer: Buffer.from(halves, "base64") }, red]);
+  const exportSizes = "全部导出并下载 ZIP";
+  await button("全选尺寸").click();
+  assert.equal(await side.locator('.chip[aria-pressed="true"]').count(), 12);
+  await button("清空选择").click();
+  assert.ok(await button(exportSizes).isDisabled());
+  await button("头像").click();
+  await button("头像").click();
+  assert.equal(await side.locator('.chip[aria-pressed="true"]').count(), 0);
+  await button("头像").click();
+  await button("隐藏安全区").click();
+  await button("PNG").click();
+  await cancel(exportSizes);
+  const tile = () => side.locator(".tile-sheet").evaluate(c => [...c.getContext("2d").getImageData(144, 42, 1, 1).data]);
+  for (const [anchor, color] of [[0, [255,0,0,255]], [100, [0,0,255,255]]]) {
+    await range("左右取景", anchor);
+    assert.deepEqual(await tile(), color);
+    const entries = zipEntries(await save(exportSizes, "halves-sizes.zip"));
+    assert.deepEqual(entries.map(e => e.name), ["halves-avatar-400x400.png"]);
+    assert.deepEqual(await sampleImage(entries[0].data, [[200, 200]]), [color]);
+  }
+  await button("完整留白").click();
+  assert.ok(await side.getByLabel("左右取景").isHidden());
+  await button("透明底").click();
+  const padded = zipEntries(await save(exportSizes, "halves-sizes.zip"))[0].data;
+  assert.deepEqual(await sampleImage(padded, [[10, 10], [300, 200]]), [[0,0,0,0], [0,0,255,255]]);
+  await docs.last().click();
+  assert.equal(await button("透明底").getAttribute("aria-pressed"), "true");
+  assert.deepEqual(await tile(), [255,0,0,255]);
+  const beforeSwitch = downloads;
+  await page.evaluate(() => {
+    const encode = OffscreenCanvas.prototype.convertToBlob;
+    OffscreenCanvas.prototype.convertToBlob = function(opts) {
+      const encoded = encode.call(this, opts);
+      if (this.width !== 400 || this.height !== 400) return encoded;
+      OffscreenCanvas.prototype.convertToBlob = encode;
+      return new Promise(resolve => { window.releaseAvatar = () => resolve(encoded); });
+    };
+  });
+  await button(exportSizes).click();
+  await page.waitForFunction(() => window.releaseAvatar);
+  await button("JPG").click();
+  await side.getByText("已取消，未下载文件。").waitFor();
+  const [avatar] = zipEntries(await save(exportSizes, "red-sizes.zip"));
+  assert.equal(avatar.name, "red-avatar-400x400.jpg");
+  assert.equal(avatar.data.readUInt16BE(0), 0xffd8);
+  await page.evaluate(() => window.releaseAvatar());
+  const [corner] = await sampleImage(avatar.data, [[10, 10]]);
+  assert.ok(corner.every(v => v > 230));
+  await page.evaluate(() => {
+    const encode = OffscreenCanvas.prototype.convertToBlob;
+    OffscreenCanvas.prototype.convertToBlob = function(opts) {
+      if (opts.type !== "image/webp") return encode.call(this, opts);
+      OffscreenCanvas.prototype.convertToBlob = encode;
+      return encode.call(this, { type: "image/png" });
+    };
+  });
+  await button("WebP").click();
+  await button(exportSizes).click();
+  await side.getByText(/未能按 image\/webp 编码/).waitFor();
+  assert.equal(downloads, beforeSwitch + 1, "浏览器回退到 PNG 时不应生成伪 WebP");
+  await button("回到默认").click();
+  assert.equal(await side.locator('.chip[aria-pressed="true"]').count(), 4);
+  assert.equal(await side.getByLabel("左右取景").inputValue(), "50");
+  assert.equal(await button("画安全区").getAttribute("aria-pressed"), "true");
+  assert.equal(downloads, beforeSwitch + 1);
+  console.log("平台尺寸包的空选择、取景、透明留白、切图、取消重试及 JPG 像素通过");
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();

@@ -3,7 +3,7 @@ import { primaryBtn } from "./controls.js";
 import { download } from "./workspace.js";
 
 /** 多图和分块工具一次只跑一个导出。最终下载前再检查一次，避免列表已变动仍下发旧文件。 */
-export function exportJob(ws, { title, minDocs = 1, maxDocs = Infinity, valid, execute }) {
+export function exportJob(ws, { title, minDocs = 1, maxDocs = Infinity, enabled = () => true, valid, execute }) {
   let active = null;
   let disposed = false;
   const button = primaryBtn(title, start);
@@ -14,8 +14,11 @@ export function exportJob(ws, { title, minDocs = 1, maxDocs = Infinity, valid, e
     progress.textContent = message;
     progress.hidden = !message;
   }
+  function ready() {
+    return ws.docs.length >= minDocs && ws.docs.length <= maxDocs && enabled();
+  }
   function sync() {
-    button.disabled = disposed || (!active && (ws.docs.length < minDocs || ws.docs.length > maxDocs));
+    button.disabled = disposed || (!active && !ready());
     button.lastChild.textContent = active ? "取消导出" : title;
   }
   function finish(controller) {
@@ -39,7 +42,7 @@ export function exportJob(ws, { title, minDocs = 1, maxDocs = Infinity, valid, e
   async function start() {
     if (disposed) return;
     if (active) { cancel(); return; }
-    if (ws.docs.length < minDocs || ws.docs.length > maxDocs || (valid && !valid())) return;
+    if (!ready() || (valid && !valid())) return;
     const controller = new AbortController();
     active = controller;
     const { signal } = controller;

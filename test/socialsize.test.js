@@ -38,6 +38,24 @@ test("分组表把每个分组都列出来，且每个分组都有平台", () =>
   }
 });
 
+test("取消所有尺寸不会自动选回封面", () => {
+  assert.deepEqual(pickedOf({ keys: [] }), []);
+  assert.deepEqual(summaryOf({ keys: [] }), { count: 0, totalPixels: 0, largest: null });
+});
+
+test("左右取景独立于纵向，留白时保留整张图", () => {
+  const spec = platformOf("avatar");
+  for (const [anchorX, sx] of [[-5, 0], [25, 250], [50, 500], [100, 1000], [201, 1000]]) {
+    const plan = planOf(2000, 1000, spec, { anchorX });
+    assert.equal(plan.sx, sx);
+    assert.equal(plan.sy, 0);
+    assert.equal(plan.sw, 1000);
+    assert.equal(planOf(2000, 1000, spec, { anchorX, fit: "contain" }).sx, 0);
+  }
+  assert.equal(normalize({ anchorX: 123 }).anchorX, 100);
+  assert.equal(normalize({ transparent: true }).transparent, true);
+});
+
 test("默认选项是合法的、且能查到每一个平台", () => {
   const o = normalize();
   assert.ok(o.keys.length > 0);
