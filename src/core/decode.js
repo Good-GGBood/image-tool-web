@@ -4,7 +4,7 @@
 // 因此这里不再手写旋转矩阵。
 
 /** 硬上限：超过则拒绝处理 */
-const HARD_MAX_PIXELS = 120e6;
+export const HARD_MAX_PIXELS = 120e6;
 
 /** 某些系统只提供扩展名。只对缺失或通用 MIME 类型做兜底，最后仍以浏览器解码为准。 */
 export function isImageFile(file) {

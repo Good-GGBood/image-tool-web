@@ -1,7 +1,29 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { computeLayout, drawStitch, fitBox, DEFAULT } from "../src/core/stitch.js";
+import { computeLayout, drawStitch, fitBox, DEFAULT, stitchSize } from "../src/core/stitch.js";
+
+test("只按成品尺寸判断内存预算，保留手填的边长", () => {
+  const layout = computeLayout([{ width: 1, height: 2400 }], { cellW: 1920 });
+  assert.equal(layout.height, 4608000);
+  assert.equal(stitchSize(layout).blocked, true);
+  const size = stitchSize(layout, 800);
+  assert.deepEqual([size.width, size.height, size.blocked, size.suggested], [1, 800, false, null]);
+  assert.equal(stitchSize({ width: 12000, height: 10000 }).blocked, false);
+  assert.equal(stitchSize({ width: 12001, height: 10000 }).blocked, true);
+});
+
+test("建议边长兼顾长条图和大面积方图，应用建议后不会重复提示", () => {
+  for (const [width, height] of [[1, 20000], [50000, 1], [19999, 7500], [9000, 9000]]) {
+    const layout = { width, height };
+    const s = stitchSize(layout).suggested;
+    const edge = Math.max(s.width, s.height);
+    assert.ok(edge <= 16383 && s.width * s.height <= 40e6);
+    assert.equal(stitchSize(layout, edge).suggested, null);
+    assert.ok(stitchSize(layout, edge + 1).suggested);
+  }
+  assert.equal(stitchSize({ width: 8000, height: 5000 }).suggested, null);
+});
 
 test("竖排：宽度取最宽那张，高度是各图高之和", () => {
   const { width, height, cells } = computeLayout(

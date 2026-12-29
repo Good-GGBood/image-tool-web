@@ -216,6 +216,36 @@ try {
   assert.deepEqual(pv, [1, ...expected]);
   console.log("单像素宽长图缩小后的三段颜色、预览和实际下载一致");
 
+  await load("stitch", [{ name: "strip.png", mimeType: "image/png", buffer: Buffer.from(strip, "base64") }]);
+  // 即使防护回退，测试本身也不应分配超大画布。
+  await page.evaluate(() => {
+    window.largeAttempts = 0;
+    window.OffscreenCanvas = class extends OffscreenCanvas {
+      constructor(w, h) {
+        if (w * h > 120e6) {
+          window.largeAttempts++;
+          throw Error("意外尝试分配超大画布");
+        }
+        super(w, h);
+      }
+    };
+  });
+  await button("1920").click();
+  await side.getByText(/成品超过 120 MP/).waitFor();
+  const beforeOversize = downloads;
+  await button("拼接并下载").click();
+  const maxEdge = side.getByLabel("成品最大边长（像素）");
+  assert.ok(await maxEdge.evaluate(el => document.activeElement === el));
+  assert.equal(await page.evaluate(() => window.largeAttempts), 0);
+  assert.equal(downloads, beforeOversize);
+  await button("缩小到 7 × 16383").click();
+  assert.equal(await maxEdge.inputValue(), "16383");
+  await maxEdge.fill("800");
+  const slim = await save("拼接并下载", "strip-stitch.png");
+  assert.deepEqual([slim.readUInt32BE(16), slim.readUInt32BE(20)], [1, 800]);
+  assert.deepEqual(await sampleImage(slim, [[0, 24], [0, 400], [0, 775]]), expected);
+  console.log("超大拼图在分配画布前拦截，应用建议、再调长边和实际取样通过");
+
   await load("split", [await file("tiny.png", 1, 2, "#fff")]);
   const split = "切开并下载 ZIP";
   await side.getByText("2 块（1 × 2）").waitFor();

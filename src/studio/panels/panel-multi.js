@@ -7,9 +7,9 @@ import { createZip } from "../../core/zip.js";
 import { exportImage } from "../../core/pipeline.js";
 import { createPdfBlob, SIZES } from "../../core/pdf.js";
 import { DEFAULT as SPLIT_DEFAULT, PRESETS as SPLIT_PRESETS, clampCount, sliceGrid, computeSlices, splitLines, sliceName } from "../../core/split.js";
-import { MODES, ALIGNS, FITS, DEFAULT as STITCH_DEFAULT, computeLayout } from "../../core/stitch.js";
+import { MODES, ALIGNS, FITS, DEFAULT as STITCH_DEFAULT, computeLayout, stitchSize } from "../../core/stitch.js";
 import { makeCanvas, ctx2d, encodeCanvas, supportsFormat, EXT } from "../../core/encode.js";
-import { fitPreview } from "../../core/transform.js";
+import { HARD_MAX_PIXELS } from "../../core/decode.js";
 import { paintStitch, releaseStitchInputs, stitchInputs } from "../stitch-source.js";
 import { exportJob } from "../export-job.js";
 import { batchExport, exportDocument } from "../batch-export.js";
@@ -205,8 +205,9 @@ export function stitchPanel(ws) {
         type: "number", min: 1, step: 1, placeholder: "留空保持拼接尺寸",
         oninput: () => { draw(); refresh(); },
       });
+      const overBudget = `成品超过 ${HARD_MAX_PIXELS / 1e6} MP，请缩小成品最大边长后再导出。`;
       function output(layout) {
-        return fitPreview(layout.width, layout.height,
+        return stitchSize(layout,
           maxEdge.value && maxEdge.validity.valid ? maxEdge.valueAsNumber : Infinity);
       }
       function background() {
@@ -314,7 +315,22 @@ export function stitchPanel(ws) {
           statRow("总像素", mp.toFixed(1) + " MP"),
         );
         if (size.scale < 1) info.append(statRow("缩放前", layout.width + " × " + layout.height));
-        if (mp > 40) info.append(statRow("提醒", "单张画布约占 " + formatBytes(size.width * size.height * 4) + "，可限制成品长边"));
+        if (size.suggested) {
+          const { width, height } = size.suggested;
+          info.append(
+            statRow("单张画布约占", formatBytes(size.width * size.height * 4)),
+            hint(size.blocked ? overBudget : "尺寸较大，部分浏览器可能无法导出。"),
+            el("button.btn.btn-ghost", {
+              type: "button", text: `缩小到 ${width} × ${height}`,
+              onclick() {
+                maxEdge.value = String(Math.max(width, height));
+                draw();
+                refresh();
+                maxEdge.focus();
+              },
+            }),
+          );
+        }
         if (opts.bg === "transparent" && opts.format === "jpeg") info.append(statRow("背景", "JPG 不支持透明，将使用白底"));
       }
 
@@ -322,6 +338,11 @@ export function stitchPanel(ws) {
         title: "拼接并下载",
         valid() {
           if (inputError) { ws.toast(inputError, { type: "error" }); return false; }
+          if (output(computeLayout(items, opts)).blocked) {
+            ws.toast(overBudget, { type: "error" });
+            maxEdge.focus();
+            return false;
+          }
           return maxEdge.reportValidity() && (opts.mode !== "grid" || colsInput.reportValidity());
         },
         async execute({ docs, signal, update }) {

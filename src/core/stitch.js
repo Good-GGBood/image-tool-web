@@ -2,6 +2,33 @@
 // 每个 cell 同时给出"画到哪"（x/y/w/h）和"取源的哪一块"（sx/sy/sw/sh），
 // 这样 grid 的 cover 裁剪和 contain 留白都不需要额外参数。
 
+import { HARD_MAX_PIXELS } from "./decode.js";
+import { fitPreview } from "./transform.js";
+
+// 沿用解码时的总像素上限。长边或面积较大时额外提供一个可选的省内存尺寸。
+export function stitchSize(layout, maxEdge = Infinity) {
+  const { width, height } = layout;
+  const size = fitPreview(width, height, maxEdge);
+  const pixels = size.width * size.height;
+  const edge = Math.max(size.width, size.height);
+  const blocked = pixels > HARD_MAX_PIXELS;
+  const maxSuggestedEdge = 16383;
+  const maxSuggestedPixels = 40e6;
+  if (pixels <= maxSuggestedPixels && edge <= maxSuggestedEdge) {
+    return { ...size, blocked, suggested: null };
+  }
+  // 与最终绘制共用取整算法。特别细的图，短边取整后可能会多出一整行。
+  let lo = 1;
+  let hi = Math.min(edge, maxSuggestedEdge);
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    const trial = fitPreview(width, height, mid);
+    if (trial.width * trial.height <= maxSuggestedPixels) lo = mid;
+    else hi = mid - 1;
+  }
+  return { ...size, blocked, suggested: fitPreview(width, height, lo) };
+}
+
 export const MODES = [
   { key: "vertical", label: "竖着拼" },
   { key: "horizontal", label: "横着拼" },
