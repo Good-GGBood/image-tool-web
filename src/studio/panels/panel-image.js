@@ -212,7 +212,7 @@ export function redactPanel(ws) {
           group("文件", exif.node),
           group("遮盖方式", modeSeg),
           intensity,
-          group("操作", clearBtn, hint("遮挡隐私建议用纯黑。下载后请核对成品。拼接、批量、转 PDF、联系表和装订排版时选择「各自编辑」可保留遮挡。")),
+          group("操作", clearBtn, hint("遮挡隐私建议用纯黑。下载后请核对成品。多图工具支持「图片来源」时，选择「各自编辑」可保留遮挡。")),
           group("输出格式", fmtSeg, qualityField),
           group("尺寸", info, exportBtn),
         ],

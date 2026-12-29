@@ -21,7 +21,7 @@ import {
 import { createPdfBlob } from "../../core/pdf.js";
 import { makeCanvas, ctx2d, encodeCanvas } from "../../core/encode.js";
 import { exportJob } from "../export-job.js";
-import { printSources } from "../layout-source.js";
+import { layoutSources } from "../layout-source.js";
 
 /**
  * 把一面印张画到 ctx 上。纯绘制，页序和几何全来自 planPrint。
@@ -123,7 +123,7 @@ export function impositionPanel(ws) {
 
       const info = el("div.stats");
       const previewNote = el("div.preview-note");
-      const source = printSources(ws, () => { job.cancel(); onSelect(); });
+      const source = layoutSources(ws, () => { job.cancel(); onSelect(); });
 
       const modeSeg = seg(MODES.map(([k, l]) => [k, l]), pc.mode, (k) => {
         pc.mode = k;

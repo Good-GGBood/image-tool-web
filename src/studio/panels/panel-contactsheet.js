@@ -33,7 +33,7 @@ import { formatBytes, stripExt, baseName } from "../../core/format.js";
 import { field, formatSeg, group, hint, primaryBtn, ghostBtn, slider, chips, statRow } from "../controls.js";
 import { el } from "../../ui/dom.js";
 import { exportJob } from "../export-job.js";
-import { printSources } from "../layout-source.js";
+import { layoutSources } from "../layout-source.js";
 
 const CHIP_PAPERS = PAPERS.map(([k, label]) => [k, label]);
 const CHIP_ORDERS = ORDERS.map(([k, label]) => [k, label]);
@@ -49,7 +49,7 @@ export function contactSheetPanel(ws) {
       const info = el("div.stats");
       const preview = el("div.hint");
       const sheets = el("div.stats");
-      const source = printSources(ws, () => { job.cancel(); onDocs(); });
+      const source = layoutSources(ws, () => { job.cancel(); onDocs(); });
       let page = 0;
       const prev = ghostBtn("上一页", () => { page--; draw(); });
       const next = ghostBtn("下一页", () => { page++; draw(); });

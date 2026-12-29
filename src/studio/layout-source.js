@@ -68,15 +68,20 @@ export function paintStitch(ctx, items, layout, w, h, bg, preview = false) {
   }
 }
 
-/** 联系表和装订共用。只留当前预览页，打印时按格子需要的尺寸逐张渲染。 */
-export function printSources(ws, changed) {
+/** 联系表、装订和动图共用。只留当前页或帧的预览，按目标尺寸逐张渲染。 */
+export function layoutSources(ws, changed) {
   const opts = {};
   const picker = sourcePicker(ws, opts, changed);
   let items = [];
   let previewPage = null;
+  const cached = new Set();
   let error = "";
+  function clearPage() {
+    releaseLayoutInputs(cached);
+    cached.clear();
+  }
   function dispose() {
-    releaseLayoutInputs(items);
+    clearPage();
     items = [];
     previewPage = null;
   }
@@ -97,7 +102,7 @@ export function printSources(ws, changed) {
   function paint(page = null) {
     const preview = page !== null;
     if (preview && previewPage !== page) {
-      releaseLayoutInputs(items);
+      clearPage();
       previewPage = page;
     }
     const provide = imageProvider(preview);
@@ -112,6 +117,7 @@ export function printSources(ws, changed) {
         const { a, b, c, d } = ctx.getTransform();
         const edge = Math.ceil(Math.max(w * Math.hypot(a, b), h * Math.hypot(c, d)));
         const layer = provide(item, Math.max(1, edge));
+        if (preview && item.preview) cached.add(item);
         try {
           ctx.drawImage(layer.image, x, y, w, h);
         } finally {

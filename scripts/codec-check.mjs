@@ -35,15 +35,15 @@ async function download(button) {
   await file.delete();
   return bytes;
 }
-async function decode(bytes) {
-  return page.evaluate(async bytes => {
+async function decode(bytes, x = 0, y = 0) {
+  return page.evaluate(async ([bytes, x, y]) => {
     const bitmap = await createImageBitmap(new Blob([new Uint8Array(bytes)]));
     const c = new OffscreenCanvas(bitmap.width, bitmap.height);
     const g = c.getContext("2d");
     g.drawImage(bitmap, 0, 0);
     bitmap.close();
-    return [c.width, c.height, ...g.getImageData(0, 0, 1, 1).data];
-  }, Array.from(bytes));
+    return [c.width, c.height, ...g.getImageData(x, y, 1, 1).data];
+  }, [Array.from(bytes), x, y]);
 }
 
 try {
@@ -55,7 +55,10 @@ try {
         stats.started++;
         this.addEventListener("message", e => { if (e.data.result) stats.completed++; });
       }
-      postMessage(...args) { if (!window.holdEncoding) super.postMessage(...args); }
+      postMessage(...args) {
+        if (args[0]?.frames) window.frameBuffers = [args[0].frames.length, args[1].length];
+        if (!window.holdEncoding) super.postMessage(...args);
+      }
       terminate() { stats.stopped++; super.terminate(); }
     };
   });
@@ -117,6 +120,67 @@ try {
   assert.deepEqual(fallback, gif);
   assert.equal(downloads, 2);
   console.log("GIF 单帧禁用、时长校验、重排取消、帧顺序、透明度、循环和无 Worker 回退通过");
+
+  await page.goto(studioUrl() + "?tool=redact");
+  const act = name => side.getByRole("button", { name, exact: true }).click();
+  const tool = async key => {
+    await page.keyboard.press("Control+k");
+    await page.locator(".fz-input").fill(key);
+    await page.locator('.fz-row[data-cmd="' + key + '"]').click();
+  };
+  await input.setInputFiles([
+    await image("first.png", 48, 32, "red"), await image("second.png", 16, 16, "#00ff00"),
+    await image("third.png", 16, 16, "blue"),
+  ]);
+  await docs.nth(2).waitFor();
+  await act("纯黑遮挡");
+  const box = await page.locator(".redact-layer").boundingBox();
+  await page.mouse.move(box.x + 10, box.y + 7);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 38, box.y + 25);
+  await page.mouse.up();
+  await tool("crop");
+  await act("顺时针 90°");
+  await tool("apng");
+  await act("往返");
+  const position = side.getByLabel("当前帧", { exact: true });
+  assert.equal(await position.getAttribute("max"), "4");
+  const center = () => page.locator("#stage canvas").first().evaluate(c => [
+    c.width, c.height, ...c.getContext("2d").getImageData(c.width / 2, c.height / 2, 1, 1).data,
+  ]);
+  const first = [32, 48, 0, 0, 0, 255], second = [32, 48, 0, 255, 0, 255], third = [32, 48, 0, 0, 255, 255];
+  assert.deepEqual(await center(), first);
+  await act("上一帧");
+  assert.equal(await position.inputValue(), "4");
+  assert.deepEqual(await center(), second);
+  await act("下一帧");
+  await side.getByLabel("播放次数").fill("1");
+  await delay.fill("50");
+  await act("播放预览");
+  await side.getByRole("button", { name: "播放预览", exact: true }).waitFor();
+  assert.equal(await position.inputValue(), "4");
+  assert.deepEqual(await page.locator(".doc-name").allTextContents(), ["first.png", "second.png", "third.png"]);
+  const bounce = await download(output);
+  assert.deepEqual(await page.evaluate(() => window.frameBuffers), [4, 3]);
+  assert.equal(await page.evaluate(() => window.codecWorkers.completed), 1);
+  const decoded = framePngs(bounce).frames;
+  assert.deepEqual(inspectApng(bounce).delays, [50, 50, 50, 50]);
+  assert.deepEqual(await Promise.all(decoded.map(f => decode(f.png, 16, 24))), [first, second, third, second]);
+  assert.deepEqual(await decode(decoded[1].png, 16, 2), [32, 48, 0, 0, 0, 0]);
+  await act("列表原图");
+  assert.ok(await page.locator(".mask-note").isVisible());
+  assert.deepEqual(await center(), [48, 32, 255, 0, 0, 255]);
+  await tool("anim");
+  await act("倒序");
+  assert.deepEqual(await center(), third);
+  await docs.nth(1).click();
+  assert.equal(await position.inputValue(), "2");
+  const reversed = await readGifFrames(await download(gifButton));
+  const start = 4 * (24 * 32 + 16);
+  assert.deepEqual(reversed.frames.map(f => [...f.data.slice(start, start + 4)]),
+    [third.slice(2), second.slice(2), first.slice(2)]);
+  assert.deepEqual([...reversed.frames[0].data.slice(0, 4)], [0, 0, 0, 0]);
+  console.log("GIF 逆序和 APNG 往返的实际帧、时长、遮挡、旋转、透明补边以及预览控件通过");
 
   await page.goto(studioUrl() + "?tool=png");
   await input.setInputFiles(blue);
