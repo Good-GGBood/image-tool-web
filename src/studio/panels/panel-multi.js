@@ -3,7 +3,7 @@
 
 import { el } from "../../ui/dom.js";
 import { formatBytes, stripExt, baseName } from "../../core/format.js";
-import { createZip } from "../../core/zip.js";
+import { createZip, outputFileName } from "../../core/zip.js";
 import { exportImage, renderToCanvas } from "../../core/pipeline.js";
 import { outputSize } from "../../core/transform.js";
 import { effectOptsOf } from "../workspace.js";
@@ -459,38 +459,58 @@ export function topdfPanel(ws) {
       const opts = { size: "auto", orientation: "portrait", margin: 0, quality: 0.9 };
       const info = el("div.stats");
 
-      const source = sourcePicker(ws, opts, () => job.cancel());
-      const range = pagePicker("按列表从 1 开始计数。", () => { job.cancel(); refresh(); });
+      const summary = el("div.export-summary");
+      const outName = el("input", {
+        type: "text", maxlength: 120, placeholder: "默认用第一张图片的名称", oninput: changed,
+      });
+      const source = sourcePicker(ws, opts, changed);
+      const range = pagePicker("按列表从 1 开始计数。", changed, "页码", ws);
       let order = [];
       const sizeChips = chips(SIZES.map((s) => [s.key, s.label]), "auto", (key) => {
         opts.size = key;
         marginField.hidden = directionField.hidden = key === "auto";
-        refresh();
+        changed();
       });
 
       const directions = [["portrait", "纵向"], ["landscape", "横向"], ["auto", "逐页自动"]];
       const directionField = field("纸张方向", seg(directions, opts.orientation, key => {
         opts.orientation = key;
-        refresh();
+        changed();
       }));
       directionField.hidden = true;
 
       const margin = slider({
         min: 0, max: 30, value: 0, format: (v) => `${v} mm`,
-        onInput: (v) => { opts.margin = (v * 72) / 25.4; refresh(); },
+        onInput: (v) => { opts.margin = (v * 72) / 25.4; changed(); },
       });
       const marginField = field("页边距", margin.input, margin.out);
       marginField.hidden = true;
 
-      const q = slider({ min: 40, max: 95, value: 90, format: (v) => `${v}%`, onInput: (v) => { opts.quality = v / 100; } });
+      const q = slider({ min: 40, max: 95, value: 90, format: (v) => `${v}%`, onInput: (v) => { opts.quality = v / 100; changed(); } });
 
+      function changed() {
+        job.cancel();
+        refresh();
+      }
+      function fileName(first) {
+        const entered = outName.value.trim().replace(/\.pdf$/i, "").replace(/[\\/]/g, "_");
+        const base = entered || stripExt(baseName(first.file.name)) || "images";
+        return outputFileName(base, ".pdf");
+      }
       function refresh() {
         source.sync();
         const count = ws.docs.length;
         order = range.read(count);
+        const paper = SIZES.find(s => s.key === opts.size)?.label ?? "跟随图片";
+        const first = ws.docs[order[0]];
+        summary.hidden = !count;
+        summary.classList.toggle("is-bad", !first);
+        summary.textContent = first ? order.length + " 页 · " + paper + " · " + Math.round(opts.quality * 100) + "% 质量" : "请检查导出页码";
+        outName.placeholder = first ? fileName(first) : "默认用第一张图片的名称";
         info.replaceChildren(
           statRow("页数", `${order.length} 页 / 共 ${count} 张`),
-          statRow("纸张", SIZES.find(s => s.key === opts.size)?.label ?? "跟随图片"),
+          statRow("纸张", paper),
+          ...(first ? [statRow("保存为", fileName(first))] : []),
           ...(opts.size === "auto" ? [] : [statRow("方向", directions.find(([key]) => key === opts.orientation)[1])]),
         );
       }
@@ -501,7 +521,7 @@ export function topdfPanel(ws) {
         async execute({ docs, signal, update }) {
           const { size, margin, orientation, quality, edited } = opts;
           const selected = order.map(index => docs[index]);
-          const base = stripExt(baseName(selected[0].file.name)) || "images";
+          const name = fileName(selected[0]);
           const pages = [];
           for (const [i, d] of selected.entries()) {
             signal.throwIfAborted();
@@ -510,8 +530,8 @@ export function topdfPanel(ws) {
             pages.push({ jpeg: blob, width, height });
           }
           signal.throwIfAborted();
-          const blob = createPdfBlob(pages, { size, margin, orientation, title: base });
-          return { blob, name: base + ".pdf", note: "已生成 " + pages.length + " 页，共 " + formatBytes(blob.size) };
+          const blob = createPdfBlob(pages, { size, margin, orientation, title: stripExt(name) });
+          return { blob, name, note: "已生成 " + pages.length + " 页，共 " + formatBytes(blob.size) };
         },
       });
 
@@ -527,8 +547,8 @@ export function topdfPanel(ws) {
           group("页面", range.node),
           group("纸张", sizeChips, directionField, marginField),
           group("质量", field("JPEG 质量", q.input, q.out)),
-          group("页数", info, hint("选中的图片按指定质量转为 JPEG，透明处铺白底。PDF 直接嵌入这些 JPEG。"),
-            job.progress, job.button),
+          group("输出文件", field("PDF 文件名", outName), info, hint("透明处会铺白底。留空时取导出顺序中第一张图的名称。"),
+            summary, job.progress, job.button),
         ],
         dispose() { job.dispose(); offDocs(); offLoad(); offSelect(); },
       };
@@ -545,14 +565,14 @@ export function batchPanel(ws) {
     build() {
       const opts = { format: "webp", quality: 0.8, target: null };
       const source = sourcePicker(ws, opts, () => batch.cancel());
-      const range = pagePicker("按列表从 1 开始计数。", () => { batch.cancel(); refresh(); }, "图片序号");
+      const range = pagePicker("按列表从 1 开始计数。", () => { batch.cancel(); refresh(); }, "图片序号", ws);
       const info = el("div.stats");
       const fmtSeg = formatSeg(IMG_FORMATS, opts.format, (f) => {
         if (opts.format === f) return;
         opts.format = f;
         qualityField.hidden = f === "png" || f === "gif";
         target.sync();
-        batch.formatChanged();
+        batch.optionsChanged();
       });
 
       const q = slider({
@@ -561,7 +581,7 @@ export function batchPanel(ws) {
       });
       const qualityField = field("质量", q.input, q.out);
 
-      const target = targetSizeControl(opts, q.input, () => batch.cancel());
+      const target = targetSizeControl(opts, q.input, () => batch.optionsChanged());
 
       function refresh() {
         source.sync();
@@ -586,10 +606,10 @@ export function batchPanel(ws) {
         nodes: [
           source.node,
           group("输出格式", fmtSeg, qualityField),
-          group("目标体积", field("每张上限", target.input), target.note),
+          group("目标体积", field("每张上限", target.input), batch.sizes, target.note),
           group("导出范围", range.node),
           batch.settings,
-          group("待处理", info, batch.progress, batch.button),
+          group("待处理", info, batch.summary, batch.progress, batch.button),
         ],
         dispose() { batch.dispose(); offDocs(); offLoad(); offSelect(); },
       };

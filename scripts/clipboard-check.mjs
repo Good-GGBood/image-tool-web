@@ -112,6 +112,22 @@ try {
     const fits = await page.locator(".status-line").evaluate(n => n.scrollWidth <= n.clientWidth + 1);
     assert.ok(fits, "状态栏溢出 " + width);
   }
+  for (const [width, height] of [[1280, 800], [1024, 768], [390, 844], [320, 568], [680, 375], [570, 320]]) {
+    await page.setViewportSize({ width, height });
+    const panel = page.locator(".side");
+    const initial = await panel.boundingBox();
+    const toggle = panel.getByRole("button", { name: "展开设置区" });
+    await toggle.focus();
+    await page.keyboard.press("Enter");
+    await panel.getByRole("button", { name: "恢复设置区大小" }).waitFor();
+    const expanded = await panel.boundingBox();
+    assert.ok(expanded.width > initial.width || expanded.height > initial.height, "面板没有展开 " + width);
+    for (const key of [".side", ".status-line", ".left"]) {
+      assert.ok(await page.locator(key).evaluate(n => n.scrollWidth <= n.clientWidth + 1), key + " 溢出 " + width);
+    }
+    await page.keyboard.press("Space");
+    await toggle.waitFor();
+  }
   assert.deepEqual(errors, []);
   console.log("模拟剪贴板的全尺寸 PNG、透明度、遮挡、拒绝写入、取消重试及窄屏状态栏检查通过");
 } finally {

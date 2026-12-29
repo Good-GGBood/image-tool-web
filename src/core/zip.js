@@ -44,8 +44,8 @@ function fitName(stem, ending) {
   return ending ? prefix + ending : prefix.replace(/[. ]+$/, "") || "image";
 }
 
-/** 为调用方固定的压缩包后缀预留空间，源文件名再长也不丢失用途标记。 */
-export function zipArchiveName(base, suffix) {
+/** 为调用方固定的下载后缀预留空间，避免截短时丢失扩展名。 */
+export function outputFileName(base, suffix) {
   return fitName(safeName(base), suffix);
 }
 

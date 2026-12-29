@@ -96,13 +96,35 @@ try {
   await button("逐页自动").click();
   const pdf = "合成 PDF 并下载";
   await cancel(pdf);
+  // 与编码在同一轮开始，避免小图先完成而掩盖参数变化后旧 PDF 仍下载的问题。
+  const beforePdf = downloads;
+  const cancelled = await button(pdf).evaluate(b => {
+    b.click();
+    const side = b.closest(".side");
+    const quality = side.querySelector('input[aria-label="JPEG 质量"]');
+    quality.value = "82";
+    quality.dispatchEvent(new Event("input", { bubbles: true }));
+    return side.querySelector(".export-progress").textContent;
+  });
+  assert.match(cancelled, /已取消，未下载/, "质量变化应取消旧 PDF");
+  assert.equal(downloads, beforePdf);
   checkPdf(await save(pdf, "red.pdf"), [landscape, portrait], [[48, 24], [24, 48]]);
   await docs.first().focus();
   await page.keyboard.press("Alt+End");
   checkPdf(await save(pdf, "blue.pdf"), [portrait, landscape], [[24, 48], [48, 24]]);
   await button("横向").click();
   checkPdf(await save(pdf, "blue.pdf"), [landscape, landscape], [[24, 48], [48, 24]]);
-  console.log("PDF 的取消、重排、命名、纸张方向、JPEG 流和页序通过");
+  const pdfName = side.getByLabel("PDF 文件名", { exact: true });
+  await pdfName.fill("夏日/手册.PDF");
+  await button("当前").click();
+  checkPdf(await save(pdf, "夏日_手册.pdf"), [landscape], [[48, 24]]);
+  await docs.first().click();
+  checkPdf(await save(pdf, "夏日_手册.pdf"), [landscape], [[24, 48]]);
+  await button("倒序").click();
+  await pdfName.fill("");
+  checkPdf(await save(pdf, "red.pdf"), [landscape, landscape], [[48, 24], [24, 48]]);
+  assert.deepEqual(await page.locator(".doc-row").evaluateAll(rows => rows.map(r => r.dataset.position)), ["1", "2"]);
+  console.log("PDF 导出中修改质量、重排、跟随当前图、文件名清理、纸张方向、JPEG 流和页序通过");
 
   const masked = await file("edited.png", 144, 96, "red");
   await load("redact", [masked, blue, red]);

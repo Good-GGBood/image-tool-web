@@ -36,6 +36,27 @@ export function seg(options, current, onPick) {
   return box;
 }
 
+/** 输入框的快捷值。保留原生输入事件，使校验、取消和手动修改走同一路径。 */
+export function quickValues(input, label, options, valueOf = v => v) {
+  const group = el("div.quick-values", { role: "group", "aria-label": label });
+  const buttons = options.map(([value, text]) => el("button", {
+    type: "button", text,
+    onclick() {
+      if (input.value === value && input.validity.valid) return;
+      input.value = value;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    },
+  }));
+  function sync() {
+    const current = valueOf(input.value.trim());
+    buttons.forEach((b, i) => b.setAttribute("aria-pressed", String(valueOf(options[i][0]) === current)));
+  }
+  group.append(...buttons);
+  input.addEventListener("input", sync);
+  sync();
+  return group;
+}
+
 /** 一组小标签按钮：预设、比例、尺寸档位 */
 export function chips(options, current, onPick) {
   const box = el("div.chips");

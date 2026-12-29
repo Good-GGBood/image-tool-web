@@ -20,7 +20,7 @@ export function applyAllPanel(ws) {
     build() {
       const opts = { format: "webp", quality: 0.85, target: null, keepRegions: true, keepCrop: false };
       const info = el("div.stats");
-      const range = pagePicker("按列表从 1 开始计数。", changed, "图片序号");
+      const range = pagePicker("按列表从 1 开始计数。", changed, "图片序号", ws);
       const keepRegions = el("input", { type: "checkbox", checked: true, onchange: changed });
       const keepCrop = el("input", { type: "checkbox", onchange: changed });
       const protection = hint("");
@@ -50,11 +50,11 @@ export function applyAllPanel(ws) {
           opts.format = f;
           qualityField.hidden = f === "png";
           target.sync();
-          batch.formatChanged();
+          batch.optionsChanged();
         }),
       );
 
-      const target = targetSizeControl(opts, q.input, () => batch.cancel());
+      const target = targetSizeControl(opts, q.input, () => batch.optionsChanged());
 
       function refresh() {
         const docs = batch.refreshSelection();
@@ -92,7 +92,7 @@ export function applyAllPanel(ws) {
             hint("这里显示「你现在调了什么」。什么都没调就没必要用它 —— 那种情况用「批量」面板转格式更快。"),
           ),
           group("输出格式", fmtHolder, qualityField),
-          group("目标体积", field("每张上限", target.input), target.note),
+          group("目标体积", field("每张上限", target.input), batch.sizes, target.note),
           group("导出范围", range.node,
             el("label.ce-check", {}, keepRegions, el("span", { text: "保留各图打码" })),
             el("label.ce-check", {}, keepCrop, el("span", { text: "保留各图裁剪" })), protection),
@@ -103,7 +103,7 @@ export function applyAllPanel(ws) {
             ),
           ),
           batch.settings,
-          group("开始", batch.progress, batch.button),
+          batch.summary, batch.progress, batch.button,
         ],
         dispose() {
           batch.dispose();

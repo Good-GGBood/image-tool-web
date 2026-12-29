@@ -1,12 +1,12 @@
 // 「批量处理」和「套用到全部」共享文件命名、进度、取消与打包。
 import { overridesForAll, stateFor } from "../core/applyall.js";
 import { EXT } from "../core/encode.js";
-import { formatBytes } from "../core/format.js";
+import { formatBytes, parseBytes } from "../core/format.js";
 import { batchNames, MAX_START } from "../core/batch-names.js";
 import { exportImage } from "../core/pipeline.js";
 import { createZip, zipNames } from "../core/zip.js";
 import { el } from "../ui/dom.js";
-import { field, group, hint } from "./controls.js";
+import { field, group, hint, quickValues, FORMAT_LABEL } from "./controls.js";
 import { exportJob } from "./export-job.js";
 import { applySource, batchSource } from "./batch-source.js";
 import { effectOptsOf } from "./workspace.js";
@@ -38,13 +38,20 @@ export function batchExport(ws, { opts, target, canApply, range }) {
     el("div.batch-fields", {}, field("起始编号", start), field("编号位数", padding)),
     el("label.ce-check", {}, original, el("span", { text: "编号后保留原文件名" })),
   );
+  const summary = el("div.export-summary");
   const example = hint("");
   example.classList.add("batch-example");
   const edge = el("input", {
-    type: "number", min: 1, step: 1, placeholder: "留空保持原尺寸", oninput: () => job.cancel(),
+    type: "number", min: 1, step: 1, placeholder: "留空保持原尺寸", oninput: rename,
   });
+  const sizes = quickValues(target.input, "常用体积上限", [
+    ["", "不限"], ["100 KB", "100 KB"], ["500 KB", "500 KB"], ["1 MB", "1 MB"],
+  ], v => v ? parseBytes(v) : "");
   const settings = group("输出文件",
     !apply && field("最大边长（像素）", edge),
+    !apply && quickValues(edge, "常用最大边长", [
+      ["", "原尺寸"], ["1080", "1080"], ["1920", "1920"], ["2560", "2560"],
+    ]),
     field("统一编号前缀", prefix), options, example,
   );
 
@@ -72,10 +79,19 @@ export function batchExport(ws, { opts, target, canApply, range }) {
     const count = order?.length ?? ws.docs.length;
     options.hidden = !prefix.value.trim();
     start.disabled = options.hidden;
-    start.setAttribute("aria-invalid", String(!start.validity.valid));
+    const startInvalid = !start.disabled && !start.validity.valid;
+    start.setAttribute("aria-invalid", String(startInvalid));
+    edge.setAttribute("aria-invalid", String(!edge.validity.valid));
+    const invalid = !count ? "请检查导出范围" : startInvalid ? "请检查起始编号"
+      : !target.input.validity.valid ? "请检查体积上限" : !edge.validity.valid ? "请输入有效的最大边长" : "";
+    summary.hidden = !ws.docs.length;
+    summary.classList.toggle("is-bad", Boolean(invalid));
+    summary.textContent = invalid || [count + " 张", FORMAT_LABEL[opts.format],
+      opts.target ? "上限 " + formatBytes(opts.target) : null,
+      edge.value ? "最长 " + edge.value + " px" : null].filter(Boolean).join(" · ");
     example.hidden = !count;
     if (!count) return;
-    if (!start.validity.valid) {
+    if (startInvalid) {
       example.textContent = "起始编号需要填写 0 到 " + MAX_START + " 之间的整数。";
       return;
     }
@@ -128,5 +144,5 @@ export function batchExport(ws, { opts, target, canApply, range }) {
     },
   });
   job.progress.classList.add("batch-progress");
-  return { ...job, settings, refreshSelection, formatChanged: rename };
+  return { ...job, settings, sizes, summary, refreshSelection, optionsChanged: rename };
 }

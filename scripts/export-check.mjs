@@ -272,7 +272,37 @@ try {
   await side.getByLabel("统一编号前缀").fill("");
   assert.ok(await serial.isHidden());
   assert.deepEqual(pngEntries(await download("a-3-batch.zip")), [["a-3.png", 96, 60], ["a.png", 96, 60]]);
-  console.log("ZIP 真实下载、取消、重名、编号、体积上限、指定图号与倒序去重通过");
+  // 按住输入焦点缩小窗口后，当前控件仍应位于标题与固定下载栏之间。
+  await side.getByLabel("每张上限").focus();
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.waitForFunction(() => {
+    const box = document.activeElement.getBoundingClientRect();
+    return document.activeElement.getAttribute("aria-label") === "每张上限"
+      && box.top >= document.querySelector(".side-heading").getBoundingClientRect().bottom
+      && box.bottom <= document.querySelector(".side-save").getBoundingClientRect().top;
+  });
+  await page.keyboard.press("Tab");
+  assert.equal(await page.evaluate(() => document.activeElement.textContent), "不限");
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const quick = side.getByRole("group", { name: "快捷选择范围" });
+  await quick.getByText("偶数", { exact: true }).click();
+  await act("500 KB");
+  await act("1920");
+  const summary = side.locator(".side-save .export-summary");
+  assert.match(await summary.innerText(), /2 张 · PNG · 上限 500 KB · 最长 1920 px/);
+  assert.deepEqual(pngEntries(await download()), [["a-3.png", 96, 60], ["A.png", 96, 60]]);
+  await quick.getByText("奇数", { exact: true }).click();
+  await edge.fill("48");
+  assert.equal(await side.getByText("1920", { exact: true }).getAttribute("aria-pressed"), "false");
+  assert.deepEqual(pngEntries(await download()), [["a.png", 48, 30], ["a-2.png", 48, 30]]);
+  await quick.getByText("全部", { exact: true }).click();
+  assert.equal(await range.inputValue(), "");
+  await target.fill("0");
+  assert.match(await summary.innerText(), /检查体积上限/);
+  await act("不限");
+  assert.equal(await target.inputValue(), "");
+  assert.match(await summary.innerText(), /4 张 · PNG · 最长 48 px/);
+  console.log("ZIP 真实下载、取消、重名、编号、体积与尺寸快捷值、奇偶选择及倒序去重通过");
   async function tool(cmd) {
     await page.keyboard.press("Control+k");
     await page.locator(".fz-input").fill(cmd);

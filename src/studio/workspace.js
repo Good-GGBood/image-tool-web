@@ -66,14 +66,33 @@ export function createWorkspace(host) {
     el("div.left-head", {}, el("span", { text: "图片" }), docCount, clear), docList, sort, add,
   );
 
-  const side = el("aside.side");
+  const side = el("aside.side", { "aria-labelledby": "tool-heading" });
   const panel = el("div.side-body");
-  const sideTitle = el("h2.side-title", { text: "开始" });
+  const sideTitle = el("h2.side-title#tool-heading", { text: "开始" });
   const sideDescription = el("p.side-desc", { text: "选一张图片开始。" });
   const close = iconButton("close", "关闭工具，回到工作台", () => emit("tool", "start"));
   const originalWarning = "列表中有打码图片。此工具会读取原图，请先从打码面板下载并用成品替换原图。";
   const maskNote = el("p.mask-note", { role: "note", hidden: true, text: originalWarning });
-  side.append(el("div.side-heading", {}, sideTitle, close), maskNote, sideDescription, panel);
+  const expand = iconButton("expand", "展开设置区", () => {
+    const expanded = host.classList.toggle("wide-settings");
+    expand.title = expanded ? "恢复设置区大小" : "展开设置区";
+    expand.setAttribute("aria-label", expand.title);
+    expand.innerHTML = icon(expanded ? "restore" : "expand");
+  });
+  expand.classList.add("settings-size");
+  side.append(el("div.side-heading", {}, sideTitle, expand, close), maskNote, sideDescription, panel);
+  // 浏览器认为被吸顶标题或底部下载按钮盖住的控件仍然可见。键盘导航时只滚动设置区。
+  function revealSetting(target) {
+    if (!panel.contains(target) || !target.matches(":focus-visible") || target.closest(".side-save")) return;
+    const top = sideTitle.parentElement.getBoundingClientRect().bottom + 6;
+    const bottom = (panel.querySelector(".side-save")?.getBoundingClientRect().top ?? side.getBoundingClientRect().bottom) - 6;
+    const box = target.getBoundingClientRect();
+    if (box.top < top) side.scrollTop += box.top - top;
+    else if (box.bottom > bottom) side.scrollTop += box.bottom - bottom;
+  }
+  side.addEventListener("focusin", e => revealSetting(e.target));
+  // 横竖屏切换和软键盘改变可用高度时，焦点不变，不会再次触发 focusin。
+  new ResizeObserver(() => revealSetting(document.activeElement)).observe(side);
   let readsOriginal = false;
   function syncMaskNote() {
     maskNote.hidden = !readsOriginal || !ws.docs.some(d => (d === ws.doc ? ws.regions : d.snap?.regions)?.length);
@@ -182,10 +201,13 @@ export function createWorkspace(host) {
       panel.replaceChildren(...nodes);
       // 单一下载操作固定在参数区底部，分组内的计算和预览按钮保持原位。
       const primary = panel.querySelectorAll(".btn-primary");
-      if (primary.length === 1 && primary[0].matches(".side-body > .pgroup:last-child > button:last-child") &&
-          primary[0].textContent.includes("下载")) {
-        primary[0].insertAdjacentHTML("afterbegin", icon("download"));
-        panel.append(el("div.side-save", {}, primary[0]));
+      const action = primary[0];
+      if (primary.length === 1 && action.matches(".side-body > .pgroup:last-child > button:last-child, .side-body > .export-progress + button:last-child") &&
+          action.textContent.includes("下载")) {
+        action.insertAdjacentHTML("afterbegin", icon("download"));
+        const summary = panel.querySelector(".export-summary");
+        const progress = summary && panel.querySelector(".export-progress");
+        panel.append(el("div.side-save", {}, summary, progress, action));
       }
       // 主按钮统一按「有没有图」管起来；自己会算 disabled 的（info 的剥离按钮）标了 data-own-state 就不碰
       guarded = [...panel.querySelectorAll(".btn-primary")].filter((b) => !b.dataset.ownState);
@@ -1066,7 +1088,13 @@ export function createWorkspace(host) {
       docList.replaceChildren(el("div.doc-empty", { text: "还没有图片" }));
       return;
     }
-    const rows = ws.docs.map(syncRow);
+    // 编号和导出范围共用列表位置；只在列表变动时同步，不在切图时重建缩略图。
+    const rows = ws.docs.map((doc, index) => {
+      const row = syncRow(doc);
+      const number = String(index + 1);
+      if (row.dataset.position !== number) row.dataset.position = number;
+      return row;
+    });
     if (docList.childElementCount !== rows.length || rows.some((row, i) => docList.children[i] !== row)) {
       const lastScroll = docList.scrollLeft;
       docList.replaceChildren(...rows);

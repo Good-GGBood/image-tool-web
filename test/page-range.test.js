@@ -26,3 +26,18 @@ test("页码和范围任一项无效则整次导出无效，先校验边界再�
   assert.throws(() => pageRange("1", 0), /导入/);
   assert.throws(() => pageRange("", -1), RangeError);
 });
+
+test("自动范围按当前列表重算，不需要向文本框写入超长的单页列表", () => {
+  assert.deepEqual(pageRange("全部", 4), [0, 1, 2, 3]);
+  assert.deepEqual(pageRange("倒序", 4), [3, 2, 1, 0]);
+  assert.deepEqual(pageRange("奇数", 5), [0, 2, 4]);
+  assert.deepEqual(pageRange("偶数", 5), [1, 3]);
+  assert.deepEqual(pageRange("当前", 5, "图片序号", 3), [3]);
+  assert.deepEqual(pageRange("当前", 5, "页码", 0), [0]);
+  assert.equal(pageRange("偶数", 301).length, 150);
+  assert.throws(() => pageRange("当前", 4), /当前/);
+  assert.throws(() => pageRange("当前", 4, "页码", 4), /当前/);
+  assert.throws(() => pageRange("偶数", 1), /偶数/);
+  assert.throws(() => pageRange("倒序", 0), /导入/);
+  assert.throws(() => pageRange("1-3,4", 3), /页码/);
+});

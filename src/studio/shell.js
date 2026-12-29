@@ -19,6 +19,8 @@ const paths = {
   undo: '<path d="M9 5 3 11l6 6M3 11h11c5 0 7 3 7 8"/>',
   redo: '<path d="m15 5 6 6-6 6m6-6H10c-5 0-7 3-7 8"/>',
   split: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M12 2v20"/>',
+  expand: '<path d="M4 10V4h6M14 4h6v6m0 4v6h-6m-4 0H4v-6"/>',
+  restore: '<path d="M4 10h6V4m4 0v6h6m0 4h-6v6m-4 0v-6H4"/>',
   download: '<path d="M12 3v12m-5-5 5 5 5-5M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/>',
 };
 

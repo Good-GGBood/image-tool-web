@@ -1,5 +1,5 @@
 import { baseName, stripExt } from "./format.js";
-import { zipArchiveName } from "./zip.js";
+import { outputFileName } from "./zip.js";
 
 export const MAX_START = 999999999;
 const stem = name => stripExt(baseName(name)) || "image";
@@ -22,7 +22,7 @@ export function batchNames(count, { prefix = "", start = 1, padding = "auto", or
     },
     archive(first, apply = false) {
       const suffix = apply ? "-applied.zip" : "-batch.zip";
-      return zipArchiveName(label || stem(first), suffix);
+      return outputFileName(label || stem(first), suffix);
     },
   };
 }
