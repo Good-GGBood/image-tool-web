@@ -541,6 +541,20 @@ try {
   assert.equal(await button("画安全区").getAttribute("aria-pressed"), "true");
   assert.equal(downloads, beforeSwitch + 1);
   console.log("平台尺寸包的空选择、取景、透明留白、切图、取消重试及 JPG 像素通过");
+  await load("depthmap", [{ name: "focus.png", mimeType: "image/png", buffer: Buffer.from(halves, "base64") }]);
+  await range("模糊半径", 4);
+  await range("网格大小", 16);
+  const report = (await save("导出读数", "focus-depth.txt")).toString("utf8");
+  assert.match(report, /半径 4px，网格 16×16/);
+  const cells = report.trim().split("\n").slice(-16);
+  assert.ok(cells.every(row => row.split(" ").length === 16 && row.split(" ").every(v => Number.isFinite(Number(v)))));
+  const depth = await save("导出这张图", "focus-depth.png");
+  assert.deepEqual([depth.readUInt32BE(16), depth.readUInt32BE(20)], [320, 320]);
+  await button("JPG").click();
+  await cancel("导出这张图");
+  const depthJpg = await save("导出这张图", "focus-depth.jpg");
+  assert.equal(depthJpg.readUInt16BE(0), 0xffd8);
+  console.log("景深线索图的半径、网格、16 × 16 读数及 PNG / JPG 文件名与内容通过");
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();

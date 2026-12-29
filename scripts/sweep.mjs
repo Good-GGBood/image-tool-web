@@ -55,6 +55,8 @@ try {
             failed.push({ cmd, title });
           }
           if (!b.querySelector("svg")) failed.push({ cmd, error: "missing icon" });
+          const broken = side.innerText.match(/\[object Object\]|\b(?:NaN|undefined|Infinity)\b/);
+          if (broken) failed.push({ cmd, error: "面板含无效文本 " + broken[0] });
           if (side.scrollWidth > side.clientWidth + 2) failed.push({ cmd, error: "panel overflow" });
         }
       }

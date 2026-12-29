@@ -21,10 +21,11 @@ import {
   verdict,
 } from "../../core/depthmap.js";
 import { baseName, formatBytes, stripExt } from "../../core/format.js";
-import { ctx2d, encodeCanvas, makeCanvas } from "../../core/encode.js";
+import { ctx2d, encodeCanvas, makeCanvas, EXT } from "../../core/encode.js";
 import { el } from "../../ui/dom.js";
 import { download } from "../workspace.js";
-import { chips, field as fieldRow, formatSeg, ghostBtn, group, hint, primaryBtn, slider, statRow } from "../controls.js";
+import { exportJob } from "../export-job.js";
+import { chips, field as fieldRow, formatSeg, ghostBtn, group, hint, slider, statRow } from "../controls.js";
 
 const SAMPLE_EDGE = 720;
 const SIDE = 320;
@@ -43,7 +44,7 @@ export function depthmapPanel(ws) {
       const thumbs = el("canvas.dmcanvas");
       const stats = el("div.stats");
       const lines = el("div.stack");
-      let cached = null; // { key, full, w, h, point }
+      let cached = null;
 
       const metricBox = chips(
         METRICS.map(([k, label]) => [k, label]),
@@ -86,7 +87,7 @@ export function depthmapPanel(ws) {
         format: (v) => `${v} × ${v}`,
         onInput: (v) => {
           state.grid = v;
-          compute();
+          if (cached?.energy) updateGrid();
         },
       });
 
@@ -101,7 +102,9 @@ export function depthmapPanel(ws) {
         const g = ctx2d(c);
         g.imageSmoothingQuality = "high";
         g.drawImage(doc.source, 0, 0, w, h);
-        return { data: g.getImageData(0, 0, w, h).data, w, h };
+        const data = g.getImageData(0, 0, w, h).data;
+        c.width = c.height = 0;
+        return { data, w, h };
       }
 
       function draw() {
@@ -122,8 +125,8 @@ export function depthmapPanel(ws) {
         const { w, h } = cached;
         const inner = SIDE - PAD * 2;
         const k = Math.min(inner / w, inner / h);
-        const dw = Math.round(w * k);
-        const dh = Math.round(h * k);
+        const dw = Math.max(1, Math.round(w * k));
+        const dh = Math.max(1, Math.round(h * k));
         const ox = PAD + Math.round((inner - dw) / 2);
         const oy = PAD + Math.round((inner - dh) / 2);
 
@@ -132,6 +135,7 @@ export function depthmapPanel(ws) {
         ctx2d(tmp).putImageData(img, 0, 0);
         g.imageSmoothingEnabled = true;
         g.drawImage(tmp, ox, oy, dw, dh);
+        tmp.width = tmp.height = 0;
 
         // 网格与最远/最近两个格子
         const m = state.map;
@@ -215,7 +219,7 @@ export function depthmapPanel(ws) {
             draw();
             return;
           }
-          cached = { key: `${ws.doc.id}:${ws.doc.width}x${ws.doc.height}`, ...s };
+          cached = s;
         }
         const r = analyze(cached.data, cached.w, cached.h, {
           metric: state.metric,
@@ -224,16 +228,23 @@ export function depthmapPanel(ws) {
         });
         // 统计用绝对清晰度，画图用归一化的场 —— 两件事分开，数字才能跨图比。
         // 伪彩方向只影响画出来的图：合焦点与所有读数都从没反转的场里算。
-        state.map = gridField(r.energy, cached.w, cached.h, state.grid);
+        cached.energy = r.energy;
         cached.field = r.field;
         cached.point = focusPoint(r.field, cached.w, cached.h);
         cached.full = paint(r.field, cached.w, cached.h, state.invert);
+        updateGrid();
+      }
+
+      function updateGrid() {
+        job.cancel();
+        state.map = gridField(cached.energy, cached.w, cached.h, state.grid);
         sync();
         draw();
       }
 
       /** 只换伪彩方向：不重算，直接拿缓存的场再画一遍 */
       function repaint() {
+        job.cancel();
         if (cached?.field) cached.full = paint(cached.field, cached.w, cached.h, state.invert);
         draw();
       }
@@ -243,20 +254,15 @@ export function depthmapPanel(ws) {
         compute();
       }
 
-      const pngBtn = primaryBtn("导出这张图", async () => {
-        if (!state.map) {
-          ws.toast("先选一张图片", { type: "error" });
-          return;
-        }
-        pngBtn.disabled = true;
-        try {
-          const blob = await encodeCanvas(thumbs, { format: opts.format, quality: opts.quality });
-          const base = stripExt(baseName(ws.doc.file?.name || "image")) || "image";
-          download(blob, `${base}-depth.png`);
-          ws.status.done(`已导出 ${formatBytes(blob.size)}`);
-        } finally {
-          pngBtn.disabled = false;
-        }
+      const job = exportJob(ws, {
+        title: "导出这张图",
+        valid: () => !!state.map,
+        async execute() {
+          const base = stripExt(baseName(ws.doc.file.name)) || "image";
+          const { format, quality } = opts;
+          const blob = await encodeCanvas(thumbs, { format, quality });
+          return { blob, name: base + "-depth." + EXT[format], note: "已导出 " + formatBytes(blob.size) };
+        },
       });
 
       const txtBtn = ghostBtn("导出读数", () => {
@@ -292,6 +298,7 @@ export function depthmapPanel(ws) {
       });
 
       const fmtSeg = formatSeg(["png", "jpeg"], opts.format, (f) => {
+        job.cancel();
         opts.format = f;
         qualityField.hidden = f === "png";
       });
@@ -302,40 +309,35 @@ export function depthmapPanel(ws) {
         value: 92,
         format: (v) => `${v}`,
         onInput: (v) => {
+          job.cancel();
           opts.quality = v / 100;
         },
       });
       const qualityField = fieldRow("质量", quality.input, quality.out);
       qualityField.hidden = true;
 
-      const offLoad = ws.on("load", reload);
-      const offSelect = ws.on("select", reload);
       reload();
 
       return {
         nodes: [
           group("度量", metricBox, hint("清晰度最稳；对焦峰多尺度取最大，虚化很重时更不容易漏；清晰 × 明暗会压低暗部噪声。")),
-          group("模糊半径", radius, hint("判「局部对比」时参照的邻域多大。物体边缘粗、虚化重就调大。")),
-          group("分格", grid, hint("统计用的网格。切得细能看清分区，但每格样本少、噪声大。")),
+          group("分析范围", fieldRow("模糊半径", radius.input, radius.out), hint("判「局部对比」时参照的邻域多大。物体边缘粗、虚化重就调大。")),
+          group("分格", fieldRow("网格大小", grid.input, grid.out), hint("统计用的网格。切得细能看清分区，但每格样本少、噪声大。")),
           group("方向", invertBox, hint("伪彩默认「越清楚越暖」。想按「远处亮」看就切过来 —— 只是换个方向，数据没变。")),
           group("预览", thumbs, hint("白圈是合焦点（最清楚那 2% 的重心），橙框是最近、蓝框是最远。网格就是统计用的格子。")),
           group("统计", stats),
           group("结论", lines),
-          group("带走", fmtSeg, qualityField, pngBtn, txtBtn, hint("导出的 PNG 就是这张预览图；txt 里带逐格数值，方便自己再算。")),
+          group("导出", fmtSeg, qualityField, txtBtn, hint("图片保留预览中的网格与标记。TXT 包含逐格读数。"), job.progress, job.button),
           group(
             "怎么读",
             hint(
-              "单张照片测不出距离 —— 这是病态问题。这里量的是**局部清晰度**：合焦的地方细节多，虚化的地方糊成一片，" +
-                "所以「清楚」被当成「近」的线索。伪彩是线索图，不是深度图。" +
-                "三种度量给的是同一件事的三种取法，换个度量看看结论稳不稳，比盯着一张图下判断靠谱。" +
-                "前景有细密纹理（草、树叶、布料）时也会很亮，那不代表它近；大面积天空、白墙会因为没细节而变蓝，" +
-                "那不代表它远。想确认的话，把「层次差」当门槛：低于 6% 就说明这张图本来就没什么层次可言。",
+              "暖色代表较清晰的区域。选择「远处亮」会反转配色。细密纹理和噪声也会产生高读数，天空或白墙等区域可能缺少可比较的细节。",
             ),
           ),
         ],
         dispose() {
-          offLoad();
-          offSelect();
+          job.dispose();
+          cached = null;
         },
       };
     },

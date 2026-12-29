@@ -210,8 +210,8 @@ export function spritePanel(ws) {
 
       return {
         nodes: [
-          group("每张多高", height, hint("按这个高度等比缩放，所以所有格子一样高、行里只累加宽度。")),
-          group("间距", gap, hint("格子之间留缝，放大缩小都不会串色（浏览器采样会微微越界）。")),
+          group("单图尺寸", field("每张多高", height.input, height.out), hint("按这个高度等比缩放，所以所有格子一样高、行里只累加宽度。")),
+          group("间距", field("图标间距", gap.input, gap.out), hint("格子之间留缝，放大缩小都不会串色（浏览器采样会微微越界）。")),
           group("排列", cols, hint("自动按张数开方取列数；行优先从左往右填。")),
           group("倍图", dprBox, hint("2x 表示图上像素是 CSS 像素的两倍，CSS 里会自动折半。")),
           group("画布尺寸", potBox, hint("补到 2 的幂更保险；紧贴内容更省体积也更省显存。")),
