@@ -20,8 +20,8 @@ export function makeCanvas(width, height) {
   return canvas;
 }
 
-export function ctx2d(canvas) {
-  const ctx = canvas.getContext("2d", { alpha: true });
+export function ctx2d(canvas, options = { alpha: true }) {
+  const ctx = canvas.getContext("2d", options);
   if (!ctx) throw new Error("当前浏览器不支持 Canvas 2D");
   return ctx;
 }

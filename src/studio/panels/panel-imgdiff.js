@@ -10,8 +10,8 @@ import { el } from "../../ui/dom.js";
 import { baseName, formatBytes, stripExt } from "../../core/format.js";
 import { makeCanvas, ctx2d, encodeOutput, EXT } from "../../core/encode.js";
 import { renderToCanvas } from "../../core/pipeline.js";
-import { outputSize } from "../../core/transform.js";
-import { batchSource } from "../batch-source.js";
+import { createState, fitPreview, outputSize, paint as paintSource } from "../../core/transform.js";
+import { batchSource, limitOutput } from "../batch-source.js";
 import { exportJob } from "../export-job.js";
 import { releaseSource } from "../../core/decode.js";
 import { createImagePicker } from "../../core/image-import.js";
@@ -24,7 +24,7 @@ import {
   MAX_THRESHOLD,
   compareFrames,
 } from "../../core/imgdiff.js";
-import { currentCanvas, effectOptsOf } from "../workspace.js";
+import { effectOptsOf } from "../workspace.js";
 import { field, group, chips, slider, formatSeg, ghostBtn, statRow, hint } from "../controls.js";
 
 const FORMATS = ["png", "jpeg", "webp"];
@@ -77,14 +77,24 @@ function paintEdited(ctx, w, h) {
   ctx.putImageData(img, 0, 0);
 }
 
-function pixelsOf(src, sw, sh, w, h) {
+// 当前图可能已被 GPU 缓存，而对照图还没有。两边从创建上下文时就使用相同的
+// 读回模式，避免浏览器选择不同的缩放采样路径，误报半透明边缘。
+const READBACK = { alpha: true, willReadFrequently: true };
+
+function pixelsOf(src, sw, sh, w, h, edge = 0) {
   const c = makeCanvas(w, h);
   try {
     // 保留透明底。给参考图单独铺黑会让两张相同的半透明 PNG 也出现差异。
-    const ctx = ctx2d(c);
-    ctx.imageSmoothingQuality = "high";
-    const k = Math.max(w / sw, h / sh);
-    ctx.drawImage(src, (w - sw * k) / 2, (h - sh * k) / 2, sw * k, sh * k);
+    const ctx = ctx2d(c, READBACK);
+    // 与当前画布共用变换和两轴取整，真正不同比例的对照图仍然居中铺满。
+    const fit = edge && fitPreview(sw, sh, edge);
+    if (sw * h === sh * w || (fit && fit.width === w && fit.height === h)) {
+      paintSource(ctx, src, createState(sw, sh), { width: w, height: h });
+    } else {
+      ctx.imageSmoothingQuality = "high";
+      const k = Math.max(w / sw, h / sh);
+      ctx.drawImage(src, (w - sw * k) / 2, (h - sh * k) / 2, sw * k, sh * k);
+    }
     return ctx.getImageData(0, 0, w, h).data;
   } finally {
     c.width = c.height = 0;
@@ -92,12 +102,12 @@ function pixelsOf(src, sw, sh, w, h) {
 }
 
 function referencePixels(ws, other, w, h, edge) {
-  if (!other.doc) return pixelsOf(other.source, other.width, other.height, w, h);
+  if (!other.doc) return pixelsOf(other.source, other.width, other.height, w, h, edge);
   const { doc } = other;
   if (!ws.docs.includes(doc) || doc === ws.doc) throw new Error("请重新选择对照图片");
   const { state, edits } = batchSource(ws, doc, edge);
-  if (!edits) return pixelsOf(doc.source, doc.width, doc.height, w, h);
-  const { canvas } = renderToCanvas(doc.source, state, effectOptsOf(edits, { state }));
+  if (!edits) return pixelsOf(doc.source, doc.width, doc.height, w, h, edge);
+  const { canvas } = renderToCanvas(doc.source, state, effectOptsOf(edits, { state }), READBACK);
   try {
     if (canvas.width === w && canvas.height === h) return ctx2d(canvas).getImageData(0, 0, w, h).data;
     return pixelsOf(canvas, canvas.width, canvas.height, w, h);
@@ -107,7 +117,8 @@ function referencePixels(ws, other, w, h, edge) {
 }
 
 function readPair(ws, other, edge = 0) {
-  const canvas = currentCanvas(ws, edge);
+  const state = limitOutput(ws.state, edge);
+  const { canvas } = renderToCanvas(ws.doc.source, state, effectOptsOf(ws, { state }), READBACK);
   const { width: w, height: h } = canvas;
   let a;
   try {

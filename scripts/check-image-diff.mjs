@@ -53,8 +53,12 @@ export async function checkImageDiff(page, tool) {
     await side.getByText(new RegExp("成品 480 × 240，改动 " + expected + " / 115200")).waitFor();
   };
   await direct();
-  await side.getByText("0 / 27848 个像素").waitFor();
+  const unchanged = side.getByText("0 / 27848 个像素", { exact: true });
+  await unchanged.waitFor();
   await mask(0);
+  await side.locator('input[type=file]').setInputFiles(file("same.png", base));
+  await side.getByText(/正在比较「same\.png」/).waitFor();
+  await unchanged.waitFor();
   await side.locator('input[type=file]').setInputFiles(file("alpha.png", alpha));
   await side.getByText(/正在比较「alpha.png」/).waitFor();
   await mask(100);
