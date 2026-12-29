@@ -5,6 +5,7 @@ import { download } from "./workspace.js";
 /** 多图和分块工具一次只跑一个导出。最终下载前再检查一次，避免列表已变动仍下发旧文件。 */
 export function exportJob(ws, { title, minDocs = 1, maxDocs = Infinity, valid, execute }) {
   let active = null;
+  let disposed = false;
   const button = primaryBtn(title, start);
   button.dataset.ownState = "true";
   const progress = el("div.hint.export-progress", { role: "status", hidden: true });
@@ -14,34 +15,53 @@ export function exportJob(ws, { title, minDocs = 1, maxDocs = Infinity, valid, e
     progress.hidden = !message;
   }
   function sync() {
-    button.disabled = active ? active.signal.aborted : ws.docs.length < minDocs || ws.docs.length > maxDocs;
-    button.lastChild.textContent = active ? (active.signal.aborted ? "正在取消…" : "取消导出") : title;
+    button.disabled = disposed || (!active && (ws.docs.length < minDocs || ws.docs.length > maxDocs));
+    button.lastChild.textContent = active ? "取消导出" : title;
+  }
+  function finish(controller) {
+    if (active !== controller) return;
+    active = null;
+    sync();
+    ws.status.done();
   }
   function cancel() {
-    if (active) active.abort();
-    else update("");
-    sync();
+    if (!active) {
+      update("");
+      sync();
+      return;
+    }
+    // 原生编码可能稍后才返回，先释放按钮与进度。旧回调不能触碰下一次导出。
+    const controller = active;
+    finish(controller);
+    update("已取消，未下载文件。");
+    controller.abort();
   }
   async function start() {
+    if (disposed) return;
     if (active) { cancel(); return; }
     if (ws.docs.length < minDocs || ws.docs.length > maxDocs || (valid && !valid())) return;
-    active = new AbortController();
-    const { signal } = active;
+    const controller = new AbortController();
+    active = controller;
+    const { signal } = controller;
+    function report(message, cancelLabel) {
+      if (active !== controller) return;
+      update(message);
+      if (cancelLabel) button.lastChild.textContent = cancelLabel;
+    }
     sync();
     update("正在准备…");
     ws.status.show("正在导出…");
     try {
-      const result = await execute({ docs: ws.docs.slice(), signal, update });
+      const result = await execute({ docs: ws.docs.slice(), signal, update: report });
       signal.throwIfAborted();
       download(result.blob, result.name);
-      update(result.note);
+      report(result.note);
     } catch (error) {
-      update(signal.aborted ? "已取消，未下载文件。" : "导出失败，" + (error.message || error));
-      if (!signal.aborted) ws.toast(progress.textContent, { type: "error" });
+      if (signal.aborted || active !== controller) return;
+      report("导出失败，" + (error.message || error));
+      ws.toast(progress.textContent, { type: "error" });
     } finally {
-      active = null;
-      sync();
-      ws.status.done();
+      finish(controller);
     }
   }
 
@@ -50,6 +70,7 @@ export function exportJob(ws, { title, minDocs = 1, maxDocs = Infinity, valid, e
   return {
     button, progress,
     dispose() {
+      disposed = true;
       off.forEach(unsubscribe => unsubscribe());
       cancel();
     },

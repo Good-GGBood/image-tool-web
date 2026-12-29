@@ -168,7 +168,33 @@ try {
   await downloadButton.evaluate(button => { button.click(); button.click(); });
   await side.getByText(/已取消，未下载/).waitFor();
   assert.equal(downloads, 0);
+  // 连续取消两批 PNG。原生编码按第一次、第二次的顺序返回，期间第三批能正常打包。
+  await page.evaluate(() => {
+    const encode = OffscreenCanvas.prototype.convertToBlob;
+    window.delayed = [];
+    OffscreenCanvas.prototype.convertToBlob = function (opts) {
+      const encoded = encode.call(this, opts);
+      if (this.width !== 48 || this.height !== 30 || window.delayed.length >= 2) return encoded;
+      return new Promise(resolve => window.delayed.push(() => resolve(encoded)));
+    };
+  });
+  const idleTitle = await downloadButton.textContent();
+  await downloadButton.click();
+  await page.waitForFunction(() => window.delayed.length === 1);
+  await downloadButton.click();
+  assert.equal(await downloadButton.textContent(), idleTitle, "取消时应立即允许重试");
+  await downloadButton.click();
+  await page.waitForFunction(() => window.delayed.length === 2);
+  await page.evaluate(() => window.delayed[0]());
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => resolve())));
+  assert.match(await downloadButton.textContent(), /取消/);
+  assert.ok(await page.locator(".stage-status .statusbar.is-on").isVisible());
+  await downloadButton.click();
   const batch = pngEntries(await download());
+  await page.evaluate(() => window.delayed[1]());
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => resolve())));
+  assert.equal(downloads, 1);
+  assert.equal(await page.locator(".stage-status .statusbar.is-on").count(), 0);
   assert.deepEqual(batch, ["a.png", "a-3.png", "a-2.png", "A-4.png"].map(name => [name, 48, 30]));
   await side.getByText(/4 张超过体积上限/).waitFor();
   await side.getByLabel("统一编号前缀").fill("样图");

@@ -4,7 +4,7 @@
 
 A browser-based image editor with 226 local tools. No upload, no account, no backend.
 
-[使用手册](docs/MANUAL.md) · [贡献指南](CONTRIBUTING.md) · [反馈问题](https://github.com/Good-GGBood/image-tool-web/issues/new/choose) · [参与开发](https://github.com/Good-GGBood/image-tool-web/pulls)
+[第二轮更新与验收](docs/ROUND-2.md) · [使用手册](docs/MANUAL.md) · [贡献指南](CONTRIBUTING.md) · [反馈问题](https://github.com/Good-GGBood/image-tool-web/issues/new/choose) · [参与开发](https://github.com/Good-GGBood/image-tool-web/pulls)
 
 ![深色模式下的图片工作台，左侧工具分类、中间画布、右侧调色参数、底部多图列表](docs/adjust.png)
 
