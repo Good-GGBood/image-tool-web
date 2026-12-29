@@ -22,6 +22,7 @@ export const VERSION = 1;
 export const STORAGE_KEY = "image-tool.presets";
 export const MAX_PRESETS = 24;
 export const MAX_NAME = 24;
+export const MAX_FILE_BYTES = 1024 * 1024;
 
 /** 进预设的效果键，顺序就是这个工作台应用它们的顺序 */
 export const KEYS = ["adjust", "hue", "channel", "mono", "curves", "gradient", "toning", "clahe", "sharpen", "tilt", "radial", "grain"];
@@ -180,12 +181,21 @@ export function isBlank(effects) {
   );
 }
 
+function shorten(text, limit = MAX_NAME) {
+  return text.slice(0, limit).replace(/[\ud800-\udbff]$/, "").trimEnd();
+}
+
+function cleanName(value) {
+  return shorten(typeof value === "string" ? value.trim() : "") || "未命名";
+}
+
 /** 新名字：去空白、截断、重名加序号 */
 export function uniqueName(name, used = []) {
-  const base = String(name ?? "").trim().slice(0, MAX_NAME) || "未命名";
+  const base = cleanName(name);
   if (!used.includes(base)) return base;
   for (let i = 2; i < 999; i += 1) {
-    const next = `${base.slice(0, MAX_NAME - 3)}·${i}`;
+    const suffix = `·${i}`;
+    const next = shorten(base, MAX_NAME - suffix.length) + suffix;
     if (!used.includes(next)) return next;
   }
   return `${base.slice(0, MAX_NAME - 5)}·${Date.now() % 1000}`;
@@ -195,7 +205,7 @@ export function uniqueName(name, used = []) {
 export function makePreset(name, effects, id = null) {
   return {
     id: id ?? `p${Date.now().toString(36)}${Math.floor(Math.random() * 1e4).toString(36)}`,
-    name: String(name ?? "未命名").trim().slice(0, MAX_NAME) || "未命名",
+    name: cleanName(name),
     effects: captureFrom(effects),
     at: Date.now(),
   };
@@ -205,32 +215,83 @@ export function serialize(list) {
   return JSON.stringify({ v: VERSION, presets: (list ?? []).slice(0, MAX_PRESETS) });
 }
 
-/**
- * 读回预设列表。任何一条坏掉只丢那一条 —— 一条坏数据不该让整套预设消失。
- */
-export function parse(text, fallback = []) {
-  if (!text) return fallback;
+const record = (v) => v != null && typeof v === "object" && !Array.isArray(v);
+
+/** 兼容早期的数组和无版本对象。明确声明的未知版本不能按 v1 覆写。 */
+export function readPresets(text) {
   let data;
   try {
     data = JSON.parse(text);
   } catch {
-    return fallback;
+    throw new Error("无法解析预设 JSON");
   }
-  const list = Array.isArray(data?.presets) ? data.presets : Array.isArray(data) ? data : null;
-  if (!list) return fallback;
-  const out = [];
+  if (record(data) && Object.hasOwn(data, "v") && data.v !== VERSION) {
+    throw new Error("暂不支持这个预设文件版本");
+  }
+  const list = Array.isArray(data) ? data : data?.presets;
+  if (!Array.isArray(list)) throw new Error("缺少预设列表");
+  const presets = [];
+  let invalid = 0;
   for (const raw of list) {
-    if (!raw || typeof raw !== "object") continue;
-    if (!raw.effects) continue;
-    out.push({
-      id: typeof raw.id === "string" && raw.id ? raw.id.slice(0, 40) : `p${out.length}`,
-      name: String(raw.name ?? "未命名").trim().slice(0, MAX_NAME) || "未命名",
+    if (presets.length === MAX_PRESETS) break;
+    if (!record(raw?.effects) || !KEYS.some((key) => record(raw.effects[key]))) {
+      invalid++;
+      continue;
+    }
+    presets.push({
+      id: typeof raw.id === "string" && raw.id ? raw.id.slice(0, 40) : `p${presets.length}`,
+      name: cleanName(raw.name),
       effects: sanitizeEffects(raw.effects),
       at: Number.isFinite(raw.at) ? raw.at : 0,
     });
-    if (out.length >= MAX_PRESETS) break;
   }
-  return out.length ? out : fallback;
+  return { presets, invalid, overflow: list.length - invalid - presets.length };
+}
+
+export function parse(text, fallback = []) {
+  try {
+    const { presets } = readPresets(text);
+    return presets.length ? presets : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+/** 合并备份。同名同参数跳过，同名不同参数自动编号，重导同一份文件也能识别编号副本。 */
+export function mergePresets(saved, text) {
+  const { presets, invalid, overflow } = readPresets(text);
+  const next = [...saved];
+  const known = new Map();
+  for (const p of saved) {
+    if (!known.has(p.name)) known.set(p.name, new Set());
+    known.get(p.name).add(JSON.stringify(p.effects));
+  }
+  let duplicate = 0;
+  let renamed = 0;
+  let full = overflow;
+  let skipped = invalid;
+  for (const p of presets) {
+    if (isBlank(p.effects)) {
+      skipped++;
+      continue;
+    }
+    const recipe = JSON.stringify(p.effects);
+    const taken = [];
+    let name = p.name;
+    while (known.has(name) && !known.get(name).has(recipe)) {
+      taken.push(name);
+      name = uniqueName(p.name, taken);
+    }
+    if (known.has(name)) duplicate++;
+    else if (next.length >= MAX_PRESETS) full++;
+    else {
+      if (name !== p.name) renamed++;
+      known.set(name, new Set([recipe]));
+      next.push(makePreset(name, p.effects));
+    }
+  }
+  const added = next.length - saved.length;
+  return { next, added, renamed, duplicate, full, invalid: skipped };
 }
 
 /** 把效果写回工作区；只碰预设负责的那几个键 */

@@ -1,11 +1,13 @@
 // node scripts/storage-check.mjs [port]。使用临时上下文中的真实 IndexedDB。
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import { launchBrowser, studioUrl } from "./browser.mjs";
 
 const browser = await launchBrowser();
 const url = studioUrl() + "?tool=watermark";
-const page = await browser.newPage({ serviceWorkers: "block", viewport: { width: 1280, height: 800 } });
+const context = await browser.newContext({ serviceWorkers: "block", viewport: { width: 1280, height: 800 } });
+const page = await context.newPage();
 const errors = [];
 page.on("pageerror", e => errors.push(e.message));
 page.setDefaultTimeout(6000);
@@ -23,6 +25,10 @@ const tool = async (cmd, label) => {
 };
 const act = text => side.getByText(text, { exact: true }).click();
 const savedPresets = () => page.evaluate(() => JSON.parse(localStorage.getItem("image-tool.presets"))?.presets ?? []);
+const importBackup = buffer => side.locator('input[type="file"]').setInputFiles({
+  name: "预设.json", mimeType: "application/json", buffer,
+});
+const toast = pattern => page.locator(".toast").filter({ hasText: pattern }).last().waitFor();
 const readMark = () => new Promise((resolve, reject) => {
   const req = indexedDB.open("imgtool");
   req.onerror = () => reject(req.error);
@@ -134,6 +140,89 @@ try {
   assert.deepEqual(await side.locator('input[type="range"]').evaluateAll(inputs => inputs.slice(0, 6).map(el => +el.value)),
     [180, 130, 60, 40, 30, 90]);
   console.log("预设保存、套用及再次打开面板的通道矩阵和黑白六色数值均通过");
+  await tool("preset", "预设");
+  const exported = page.waitForEvent("download");
+  await act("导出预设文件");
+  const backup = await readFile(await (await exported).path());
+  const original = await savedPresets();
+  assert.deepEqual(JSON.parse(backup.toString()).presets, original);
+  await importBackup(backup);
+  await toast("跳过重复 2 条");
+  assert.deepEqual(await savedPresets(), original);
+  const remove = page.getByRole("button", { name: "删掉 换色", exact: true });
+  await remove.click();
+  assert.equal((await savedPresets()).length, 1);
+  await act("撤销删除");
+  assert.deepEqual(await savedPresets(), original);
+  await remove.click();
+  const left = await savedPresets();
+  await page.evaluate(() => {
+    const set = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key === "image-tool.presets") throw new DOMException("full", "QuotaExceededError");
+      return set.call(this, key, value);
+    };
+    window.restorePresetWrites = () => { Storage.prototype.setItem = set; };
+  });
+  await page.locator(".preset-del").click();
+  await toast("未能写入本机预设");
+  assert.equal(await page.locator(".preset-del").count(), 1);
+  await importBackup(backup);
+  await page.waitForFunction(() => Array.from(document.querySelectorAll(".toast"))
+    .filter(el => el.textContent.includes("未能写入本机预设")).length === 2);
+  assert.equal(await page.locator(".preset-del").count(), 1);
+  const name = side.getByPlaceholder("给这套参数起个名字");
+  await name.fill("失败后还在");
+  await act("存下当前参数");
+  assert.equal(await name.inputValue(), "失败后还在");
+  assert.deepEqual(await savedPresets(), left);
+  await page.evaluate(() => window.restorePresetWrites());
+  await importBackup(backup);
+  await toast("导入 1 条，跳过重复 1 条");
+  assert.deepEqual((await savedPresets()).map(p => p.effects), original.map(p => p.effects));
+  await importBackup(Buffer.alloc(1024 * 1024 + 1));
+  await toast("预设文件超过");
+  await importBackup(Buffer.from('{"v":999,"presets":[]}'));
+  await toast("暂不支持");
+  // 与另一个标签共享存储，外部修改会同步，并清除可能覆盖新条目的撤销操作。
+  const sibling = await context.newPage();
+  await sibling.goto(studioUrl());
+  await sibling.evaluate(presets => localStorage.setItem("image-tool.presets", JSON.stringify({ v: 1, presets })),
+    [{ ...original[0], name: "另一个页面" }, { ...original[0], name: "相同编号" }]);
+  await sibling.close();
+  await side.getByText("另一个页面", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "删掉 相同编号" }).click();
+  assert.deepEqual((await savedPresets()).map(p => p.name), ["另一个页面"]);
+  await page.evaluate(() => {
+    const text = File.prototype.text;
+    File.prototype.text = function () {
+      return new Promise(resolve => {
+        window.completeRead = () => { File.prototype.text = text; resolve(text.call(this)); };
+      });
+    };
+  });
+  await importBackup(backup);
+  await page.waitForFunction(() => Boolean(window.completeRead));
+  await tool("mono", "黑白");
+  await page.evaluate(() => window.completeRead());
+  await tool("preset", "预设");
+  assert.deepEqual((await savedPresets()).map(p => p.name), ["另一个页面"]);
+  const damage = JSON.stringify({ v: 1, presets: [null, original[0]] });
+  await page.evaluate(raw => localStorage.setItem("image-tool.presets", raw), damage);
+  await page.locator(".preset-del").click();
+  await toast("无效或超限条目");
+  assert.equal(await page.evaluate(() => localStorage.getItem("image-tool.presets")), damage);
+  const rawFile = page.waitForEvent("download");
+  await act("备份含异常条目的原文件");
+  assert.equal(await readFile(await (await rawFile).path(), "utf8"), damage);
+  await act("确认备份已保存，仅保留可用的 1 条");
+  assert.deepEqual(await savedPresets(), [original[0]]);
+  await page.evaluate(() => localStorage.setItem("image-tool.presets", '{"v":222,"presets":[]}'));
+  await page.locator(".preset-del").click();
+  await toast("无法读取本机预设");
+  assert.equal(await page.evaluate(() => localStorage.getItem("image-tool.presets")), '{"v":222,"presets":[]}');
+  assert.equal(await side.getByText("备份含异常条目的原文件").isVisible(), false);
+  console.log("预设备份、导入去重、撤销删除、写入失败、外部修改、重复编号和延迟读取均通过");
   assert.deepEqual(errors, []);
   console.log("存档、刷新恢复、暂停、取消删除、删除、窄屏和恢复写入均通过");
 } finally {

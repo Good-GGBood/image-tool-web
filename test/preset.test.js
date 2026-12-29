@@ -10,7 +10,9 @@ import {
   captureFrom,
   isBlank,
   makePreset,
+  mergePresets,
   parse,
+  readPresets,
   sanitizeEffects,
   serialize,
   uniqueName,
@@ -199,6 +201,51 @@ test("存储上限之内的才留下", () => {
   for (let i = 0; i < MAX_PRESETS + 10; i += 1) many.push(makePreset(`第${i}条`, {}));
   const back = parse(serialize(many), []);
   assert.equal(back.length, MAX_PRESETS);
+});
+
+test("无版本老文件仍可读，新版本拒绝降级写入，异常项不波及其他预设", () => {
+  const p = { name: "暖", effects: { adjust: { warmth: 0.1 } } };
+  for (const data of [[p], { presets: [p] }]) assert.equal(readPresets(JSON.stringify(data)).presets.length, 1);
+  const newer = JSON.stringify({ v: VERSION + 1, presets: [p] });
+  assert.throws(() => mergePresets([], newer), /版本/);
+  assert.deepEqual(parse(newer, [p]), [p]);
+  assert.throws(() => readPresets("null"), /列表/);
+  const result = mergePresets([], JSON.stringify([
+    { effects: [] }, { effects: "字符串" }, { effects: { crop: { x: 1 } } }, { effects: { adjust: {} } },
+    { name: { toString: 1 }, effects: { adjust: { brightness: { toString: 1 } } } },
+    { ...p, effects: { ...p.effects, watermark: { text: "忽略" }, gradient: { stops: [null, 3] } } },
+  ]));
+  assert.equal(result.invalid, 5);
+  assert.equal(result.added, 1);
+  assert.equal(result.next[0].name, "暖");
+  assert.equal(Object.hasOwn(result.next[0].effects, "watermark"), false);
+});
+
+test("重名自动编号，重导改名后的条目也能去重，不改原列表", () => {
+  const base = "夜".repeat(MAX_NAME - 3) + "🌒";
+  const make = (v) => makePreset(base, { adjust: { warmth: v } });
+  const before = [make(0.1)];
+  const backup = serialize([make(0.1), make(0.2), make(0.3), make(0.3)]);
+  const first = mergePresets(before, backup);
+  assert.equal(before.length, 1);
+  assert.equal(first.added, 2);
+  assert.equal(first.renamed, 2);
+  assert.equal(first.duplicate, 2);
+  assert.ok(first.next[1].name.endsWith("·2"));
+  assert.ok(first.next.every((p) => p.name.length <= MAX_NAME && p.name.isWellFormed()));
+  const second = mergePresets(parse(serialize(first.next)), backup);
+  assert.equal(second.added, 0);
+  assert.equal(second.duplicate, 4);
+  assert.deepEqual(second.next, first.next);
+});
+
+test("只补空位，满额时仍分别报告重复和容量不足", () => {
+  const before = Array.from({ length: MAX_PRESETS - 1 }, (_, i) => makePreset("已有" + i, BUILTIN[0].effects));
+  const incoming = [makePreset("一", BUILTIN[1].effects), makePreset("二", BUILTIN[2].effects), before[1]];
+  const { next, full, added, duplicate } = mergePresets(before, serialize(incoming));
+  assert.deepEqual([next.length, full, added, duplicate], [MAX_PRESETS, 1, 1, 1]);
+  assert.equal(next.at(-1).name, "一");
+  assert.equal(readPresets(JSON.stringify([...before, ...incoming])).overflow, 2);
 });
 
 test("写回工作区只碰预设负责的那几个键", () => {

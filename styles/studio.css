@@ -368,7 +368,7 @@
 }
 .preset-use:hover { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, var(--panel-2)); }
 .preset-use:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.preset-name { font-size: 12.5px; font-weight: 600; }
+.preset-name { overflow-wrap: anywhere; font-size: 12.5px; font-weight: 600; }
 .preset-sub { flex: none; font-size: 11px; color: var(--muted); }
 .preset-del {
   flex: none;
