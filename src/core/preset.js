@@ -6,16 +6,15 @@
 //
 // 只收"跨图有意义"的效果：裁剪框、打码位置、水印文字这些跟具体那张图绑死的不进预设。
 
-import { DEFAULT as ADJUST_DEFAULT } from "./adjust.js";
-import { DEFAULT as HUE_DEFAULT, MAX_ROTATE } from "./hue.js";
-import { DEFAULT as GRADIENT_DEFAULT } from "./gradient.js";
-import { DEFAULT as MONO_DEFAULT } from "./mono.js";
-import { DEFAULT as CHANNEL_DEFAULT } from "./channel.js";
+import { DEFAULT as ADJUST_DEFAULT, isIdentity as adjustOff } from "./adjust.js";
+import { DEFAULT as HUE_DEFAULT, MAX_ROTATE, isIdentity as hueOff } from "./hue.js";
+import { BANDS, channelsOf } from "./mono.js";
+import { matrixOf, isIdentity as channelOff } from "./channel.js";
 import { DEFAULT as TONING_DEFAULT, MAX_SAT } from "./toning.js";
 import { DEFAULT as GRAIN_DEFAULT, MAX_SIZE as MAX_GRAIN_SIZE, MAX_AMOUNT as MAX_GRAIN_AMOUNT } from "./grain.js";
 import { DEFAULT as SHARPEN_DEFAULT } from "./sharpen.js";
 import { DEFAULT as CLAHE_DEFAULT } from "./clahe.js";
-import { DEFAULT as CURVES_DEFAULT, MAX_POINTS, sanitizePoints } from "./curves.js";
+import { isIdentity as curvesOff, sanitizePoints } from "./curves.js";
 import { DEFAULT as TILT_DEFAULT, MAX_BLUR as MAX_TILT_BLUR } from "./tilt.js";
 import { DEFAULT as RADIAL_DEFAULT, MAX_AMOUNT as MAX_RADIAL_AMOUNT } from "./radial.js";
 
@@ -28,7 +27,9 @@ export const MAX_NAME = 24;
 export const KEYS = ["adjust", "hue", "channel", "mono", "curves", "gradient", "toning", "clahe", "sharpen", "tilt", "radial", "grain"];
 
 const clamp = (v, lo, hi) => (Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : lo);
-const num = (v, fallback, lo, hi) => (Number.isFinite(Number(v)) ? clamp(Number(v), lo, hi) : fallback);
+const numeric = (v) => typeof v === "number" || (typeof v === "string" && v.trim()) ? Number(v) : NaN;
+const num = (v, fallback, lo, hi) => Number.isFinite(numeric(v)) ? clamp(Number(v), lo, hi) : fallback;
+const presetKey = (v) => typeof v === "string" && v.length <= 48 ? v : null;
 const copy = (v) => (v == null ? v : JSON.parse(JSON.stringify(v)));
 
 function sanitizeAdjust(o) {
@@ -57,22 +58,37 @@ function sanitizeHue(o) {
   };
 }
 
-function sanitizeMatrix(m) {
-  if (!Array.isArray(m) || m.length !== 9) return null;
-  return m.map((v) => num(v, 0, -4, 4));
+function sanitizeMatrix({ matrix, preset } = {}) {
+  // 老版保存面板里的二维矩阵会得到 null，仍有内置名称时能还原原值。
+  if (matrix == null) return matrixOf(preset);
+  if (!Array.isArray(matrix)) return null;
+  // 兼容旧版预设文件的一维系数。工作区、历史记录和渲染统一用二维百分数。
+  if (matrix.length === 9 && matrix.every((v) => Number.isFinite(numeric(v)))) {
+    const flat = matrix.map((v) => clamp(Number(v) * 100, -200, 200));
+    return [flat.slice(0, 3), flat.slice(3, 6), flat.slice(6)];
+  }
+  if (matrix.length !== 3 || !matrix.every((row) => Array.isArray(row) && row.length === 3 &&
+      row.every((v) => Number.isFinite(numeric(v))))) return null;
+  return matrix.map((row) => row.map((v) => clamp(Number(v), -200, 200)));
 }
 
-function sanitizeChannels(c) {
-  if (!c || typeof c !== "object") return null;
-  const out = {};
-  for (const [k, v] of Object.entries(c)) out[k] = num(v, 0, 0, 3);
-  return Object.keys(out).length ? out : null;
+function sanitizeChannels({ channels, preset } = {}) {
+  if (!channels || typeof channels !== "object") return null;
+  // 旧版把百分数当成倍率，六个色区都截成了 3。仅修复仍有内置名称的配方。
+  if (BANDS.every(([key]) => channels[key] === 3)) {
+    const original = channelsOf(preset);
+    if (original) return original;
+  }
+  if (!BANDS.some(([key]) => Number.isFinite(numeric(channels[key])))) return null;
+  return Object.fromEntries(BANDS.map(([key]) => [key, num(channels[key], 100, 0, 300)]));
 }
 
 function sanitizeStops(list) {
   if (!Array.isArray(list) || list.length < 2) return null;
-  return list
-    .map(([p, c]) => [num(p, 0, 0, 255), [num(c?.[0], 0, 0, 255), num(c?.[1], 0, 0, 255), num(c?.[2], 0, 0, 255)]])
+  const valid = list.filter((stop) => Array.isArray(stop) && Number.isFinite(numeric(stop[0])) &&
+    Array.isArray(stop[1]) && stop[1].length === 3 && stop[1].every((v) => Number.isFinite(numeric(v))));
+  if (valid.length < 2) return null;
+  return valid.map(([p, c]) => [clamp(Number(p), 0, 255), c.map((v) => clamp(Number(v), 0, 255))])
     .sort((a, b) => a[0] - b[0]);
 }
 
@@ -89,12 +105,14 @@ export function sanitizeEffects(raw) {
   return {
     adjust: sanitizeAdjust(o.adjust),
     hue: sanitizeHue(o.hue),
-    channel: { preset: o.channel?.preset ?? null, amount: num(o.channel?.amount, 1, 0, 1), matrix: sanitizeMatrix(o.channel?.matrix) },
-    mono: { preset: o.mono?.preset ?? null, amount: num(o.mono?.amount, 1, 0, 1), channels: sanitizeChannels(o.mono?.channels) },
-    curves: { points: sanitizePoints(Array.isArray(o.curves?.points) ? o.curves.points : CURVES_DEFAULT.points).slice(0, MAX_POINTS) },
-    gradient: { preset: o.gradient?.preset ?? null, blend: num(o.gradient?.blend, 1, 0, 1), stops: sanitizeStops(o.gradient?.stops) },
+    channel: { preset: presetKey(o.channel?.preset), amount: num(o.channel?.amount, 1, 0, 1), matrix: sanitizeMatrix(o.channel ?? {}) },
+    mono: { preset: presetKey(o.mono?.preset), amount: num(o.mono?.amount, 1, 0, 1), channels: sanitizeChannels(o.mono ?? {}) },
+    curves: { points: sanitizePoints(Array.isArray(o.curves?.points) ? o.curves.points.filter(
+      (p) => Number.isFinite(numeric(p?.x)) && Number.isFinite(numeric(p?.y)),
+    ) : []) },
+    gradient: { preset: presetKey(o.gradient?.preset), blend: num(o.gradient?.blend, 1, 0, 1), stops: sanitizeStops(o.gradient?.stops) },
     toning: {
-      preset: o.toning?.preset ?? null,
+      preset: presetKey(o.toning?.preset),
       balance: num(o.toning?.balance, TONING_DEFAULT.balance, 0.05, 0.95),
       shadow: sanitizeTint(o.toning?.shadow ?? TONING_DEFAULT.shadow),
       highlight: sanitizeTint(o.toning?.highlight ?? TONING_DEFAULT.highlight),
@@ -152,15 +170,8 @@ export function captureFrom(source) {
 /** 一条预设是不是等于"什么都不做" —— 全默认就没什么可存的 */
 export function isBlank(effects) {
   const e = sanitizeEffects(effects);
-  const a = e.adjust;
-  const adjustOff =
-    Math.abs(a.brightness - 1) < 0.005 && Math.abs(a.contrast - 1) < 0.005 &&
-    Math.abs(a.saturation - 1) < 0.005 && Math.abs(a.warmth) < 0.005 && Math.abs(a.vignette) < 0.005;
-  const curvesOff = e.curves.points.length === 2 && e.curves.points[0].y === 0 && e.curves.points.at(-1).y === 255;
   return (
-    adjustOff && curvesOff &&
-    Math.abs(e.hue.rotate) < 0.5 && !e.hue.band &&
-    (!e.channel.matrix || e.channel.amount === 0) &&
+    adjustOff(e.adjust) && curvesOff(e.curves.points) && hueOff(e.hue) && channelOff(e.channel) &&
     (!e.mono.channels || e.mono.amount === 0) &&
     (!e.gradient.stops || e.gradient.blend === 0) &&
     e.toning.shadow.sat < 0.5 && e.toning.highlight.sat < 0.5 &&
@@ -185,7 +196,7 @@ export function makePreset(name, effects, id = null) {
   return {
     id: id ?? `p${Date.now().toString(36)}${Math.floor(Math.random() * 1e4).toString(36)}`,
     name: String(name ?? "未命名").trim().slice(0, MAX_NAME) || "未命名",
-    effects: captureFrom(sanitizeEffects(effects)),
+    effects: captureFrom(effects),
     at: Date.now(),
   };
 }

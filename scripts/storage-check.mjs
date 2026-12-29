@@ -14,6 +14,15 @@ const settings = page.locator(".storage-settings");
 const toggle = settings.getByRole("checkbox");
 const mark = page.locator(".side input[type=text]").first();
 const close = () => page.keyboard.press("Escape");
+const side = page.locator(".side");
+const tool = async (cmd, label) => {
+  await page.keyboard.press("Control+k");
+  await page.locator(".fz-input").fill(cmd);
+  await page.locator('.fz-row[data-cmd="' + cmd + '"]').click();
+  await page.locator(".side-title").filter({ hasText: label }).waitFor();
+};
+const act = text => side.getByText(text, { exact: true }).click();
+const savedPresets = () => page.evaluate(() => JSON.parse(localStorage.getItem("image-tool.presets"))?.presets ?? []);
 const readMark = () => new Promise((resolve, reject) => {
   const req = indexedDB.open("imgtool");
   req.onerror = () => reject(req.error);
@@ -102,6 +111,29 @@ try {
   await page.locator(".doc-open").waitFor();
   await mark.fill("新编辑");
   await expectSaved("新编辑");
+  // 只用通道混合也应能保存。真实预设要能经过另一套配方覆盖再恢复。
+  await mark.blur();
+  await tool("channel", "通道混合");
+  await act("换红蓝");
+  await tool("preset", "预设");
+  await side.getByPlaceholder("给这套参数起个名字").fill("换色");
+  await act("存下当前参数");
+  const swap = [[0, 0, 100], [0, 100, 0], [100, 0, 0]];
+  assert.deepEqual((await savedPresets())[0].effects.channel.matrix, swap);
+  await tool("mono", "黑白");
+  await act("红滤镜");
+  await tool("preset", "预设");
+  await side.getByPlaceholder("给这套参数起个名字").fill("换色和黑白");
+  await act("存下当前参数");
+  assert.equal((await savedPresets())[0].effects.mono.channels.red, 180);
+  await act("清爽通透");
+  await act("换色和黑白");
+  await tool("channel", "通道混合");
+  assert.deepEqual(await side.locator(".chan-num").evaluateAll(inputs => inputs.map(el => +el.value)), swap.flat());
+  await tool("mono", "黑白");
+  assert.deepEqual(await side.locator('input[type="range"]').evaluateAll(inputs => inputs.slice(0, 6).map(el => +el.value)),
+    [180, 130, 60, 40, 30, 90]);
+  console.log("预设保存、套用及再次打开面板的通道矩阵和黑白六色数值均通过");
   assert.deepEqual(errors, []);
   console.log("存档、刷新恢复、暂停、取消删除、删除、窄屏和恢复写入均通过");
 } finally {

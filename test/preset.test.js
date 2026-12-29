@@ -15,6 +15,8 @@ import {
   serialize,
   uniqueName,
 } from "../src/core/preset.js";
+import { PRESETS as CHANNEL, mixChannels, IDENTITY } from "../src/core/channel.js";
+import { PRESETS as MONO, toMono } from "../src/core/mono.js";
 import { DEFAULT as ADJUST_DEFAULT } from "../src/core/adjust.js";
 import { DEFAULT as HUE_DEFAULT } from "../src/core/hue.js";
 import { DEFAULT as CURVES_DEFAULT } from "../src/core/curves.js";
@@ -88,11 +90,55 @@ test("渐变映射的色标少于两个就当没设", () => {
   assert.deepEqual(ok.gradient.stops.map((s) => s[0]), [0, 200], "色标要按位置排序");
 });
 
-test("通道矩阵不是九个数字就给 null", () => {
+test("通道矩阵兼容旧版系数，统一写成面板和渲染都使用的二维百分数", () => {
   assert.equal(sanitizeEffects({ channel: { matrix: [1, 2, 3] } }).channel.matrix, null);
   assert.equal(sanitizeEffects({ channel: { matrix: "x" } }).channel.matrix, null);
   const m = sanitizeEffects({ channel: { matrix: [1, 0, 0, 0, 1, 0, 0, 0, 1] } }).channel.matrix;
-  assert.equal(m.length, 9);
+  assert.deepEqual(m, IDENTITY);
+  assert.equal(isBlank({ channel: { matrix: m } }), true);
+  assert.equal(isBlank({ hue: { band: { range: 30, shift: 0 } } }), true);
+  assert.equal(isBlank({ curves: { points: [{ x: 15, y: 0 }, { x: 220, y: 255 }] } }), false);
+});
+
+test("所有通道和黑白滤镜经过捕获、文件和套用后逐像素一致", () => {
+  for (const [key, presets, render] of [["channel", CHANNEL, mixChannels], ["mono", MONO, toMono]]) {
+    for (const p of presets) {
+      const source = { [key]: { ...p, preset: p.key, amount: 0.78 } };
+      const effects = captureFrom(source);
+      assert.equal(isBlank(effects), p.key === "none", p.key);
+      const stored = parse(serialize([makePreset("色调", effects)]))[0];
+      const restored = {};
+      applyEffects(restored, stored.effects);
+      const before = new Uint8ClampedArray([230, 15, 40, 255, 20, 190, 150, 128, 30, 90, 210, 255]);
+      const after = before.slice();
+      render(before, 3, 1, source[key]);
+      render(after, 3, 1, restored[key]);
+      assert.deepEqual(after, before, p.key);
+    }
+  }
+});
+
+test("旧版丢失的矩阵和截断的黑白权重只有内置名称明确时才自动还原", () => {
+  const flat = Object.fromEntries(Object.keys(MONO[1].channels).map((k) => [k, 3]));
+  const result = sanitizeEffects({ channel: { preset: "swapRB", matrix: null }, mono: { preset: "red", channels: flat } });
+  assert.deepEqual(result.channel.matrix, CHANNEL.find((p) => p.key === "swapRB").matrix);
+  assert.deepEqual(result.mono.channels, MONO.find((p) => p.key === "red").channels);
+  assert.deepEqual(sanitizeEffects({ mono: { channels: flat } }).mono.channels, flat);
+  assert.equal(sanitizeEffects({ channel: { preset: "custom", matrix: null } }).channel.matrix, null);
+});
+
+test("自定义调色往返保留负权重、小数和零值，并隔离异常色标及无关数据", () => {
+  const matrix = [[110, -10, 0], [2.5, 100, -2.5], [0, 0, 100]];
+  const { channel, mono, gradient } = sanitizeEffects({
+    channel: { matrix, preset: { wrong: 1 } },
+    mono: { channels: { red: 0, blue: 125, text: "不应保留" } },
+    gradient: { stops: [null, 5, [0, [20, 50, 0]], [255, [255, 255, 255]]] },
+  });
+  assert.deepEqual(channel.matrix, matrix);
+  assert.notEqual(channel.matrix[1], matrix[1]);
+  assert.equal(channel.preset, null);
+  assert.deepEqual(mono.channels, { red: 0, yellow: 100, green: 100, cyan: 100, blue: 125, magenta: 100 });
+  assert.equal(gradient.stops.length, 2);
 });
 
 test("色相区间用 range，别名对不上会悄悄失效", () => {
