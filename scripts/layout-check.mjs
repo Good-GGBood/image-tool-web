@@ -202,6 +202,42 @@ try {
   assert.deepEqual(await sampleImage(plainTile, [[69, 45]]), [[255, 0, 0, 255]]);
   console.log("切图预览与 ZIP 四块的旋转、遮挡交界和原图切换通过");
 
+  await page.keyboard.press("Control+k");
+  await page.locator(".fz-input").fill("contactsheet");
+  await page.locator('.fz-row[data-cmd="contactsheet"]').click();
+  await range("分辨率", 72);
+  await range("栏数", 1);
+  assert.equal(await button("各自编辑").getAttribute("aria-pressed"), "true");
+  await docs.nth(2).click();
+  const print = "导出联系表";
+  const editedPage = await save(print, "edited-sheet.png");
+  // 第一格中心已遮挡。纵向图的上下仍是红色，左右留白。
+  assert.deepEqual(await sampleImage(editedPage, [[298, 148], [298, 44], [170, 148]]),
+    [[0, 0, 0, 255], [255, 0, 0, 255], [255, 255, 255, 255]]);
+  await button("列表原图").click();
+  assert.ok(await page.locator(".mask-note").isVisible());
+  const rawSheet = await save(print, "edited-sheet.png");
+  assert.deepEqual(await sampleImage(rawSheet, [[298, 148], [170, 148]]),
+    [[255, 0, 0, 255], [255, 0, 0, 255]]);
+
+  await page.keyboard.press("Control+k");
+  await page.locator(".fz-input").fill("imposition");
+  await page.locator('.fz-row[data-cmd="imposition"]').click();
+  await range("分辨率", 72);
+  assert.equal(await button("各自编辑").getAttribute("aria-pressed"), "true");
+  const imposed = checkPdf(await save("导出印张", "edited-装订.pdf"),
+    [landscape, landscape], [[842, 595], [842, 595]]);
+  const [blank, black] = await sampleImage(imposed[0], [[210, 298], [630, 298]]);
+  assert.ok(blank.slice(0, 3).every(v => v > 250));
+  assert.ok(black.slice(0, 3).every(v => v < 8));
+  const [left, right] = await sampleImage(imposed[1], [[210, 298], [630, 298]]);
+  assert.ok(left[2] > 240 && left[0] < 10 && right[0] > 240 && right[2] < 10);
+  await button("PNG").click();
+  await button("列表原图").click();
+  const uneditedFace = await save("导出印张", "edited-1正.png");
+  assert.deepEqual(await sampleImage(uneditedFace, [[630, 298]]), [[255, 0, 0, 255]]);
+  console.log("联系表 PNG 的方向、留白和打码，以及装订 PDF 的正反面、补白和原图模式通过");
+
   const many = Array.from({ length: 14 }, (_, i) => ({ ...red, name: "frame-" + i + ".png" }));
   await load("contactsheet", many);
   await range("分辨率", 72);

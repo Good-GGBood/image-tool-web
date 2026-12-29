@@ -12,11 +12,11 @@ import { DEFAULT as SPLIT_DEFAULT, PRESETS as SPLIT_PRESETS, clampCount, sliceGr
 import { MODES, ALIGNS, FITS, DEFAULT as STITCH_DEFAULT, computeLayout, stitchSize } from "../../core/stitch.js";
 import { makeCanvas, ctx2d, encodeCanvas, supportsFormat, EXT } from "../../core/encode.js";
 import { HARD_MAX_PIXELS } from "../../core/decode.js";
-import { paintStitch, releaseStitchInputs, stitchInputs } from "../stitch-source.js";
+import { paintStitch, releaseLayoutInputs, layoutInputs } from "../layout-source.js";
 import { exportJob } from "../export-job.js";
 import { batchExport, exportDocument } from "../batch-export.js";
 import { pagePicker } from "../page-picker.js";
-import { maskCount } from "../batch-source.js";
+import { sourcePicker } from "../source-picker.js";
 import {
   field, group, chips, seg, slider, formatSeg, statRow, hint, targetSizeControl,
 } from "../controls.js";
@@ -382,7 +382,7 @@ export function stitchPanel(ws) {
           return maxEdge.reportValidity() && (opts.mode !== "grid" || colsInput.reportValidity());
         },
         async execute({ docs, signal, update }) {
-          const inputs = stitchInputs(ws, docs, opts.edited);
+          const inputs = layoutInputs(ws, docs, opts.edited);
           const layout = computeLayout(inputs, opts);
           const { width, height } = output(layout);
           const { format, quality } = opts;
@@ -405,10 +405,10 @@ export function stitchPanel(ws) {
 
       function onDocs() {
         source.sync();
-        releaseStitchInputs(items);
+        releaseLayoutInputs(items);
         inputError = "";
         try {
-          items = stitchInputs(ws, ws.docs, opts.edited);
+          items = layoutInputs(ws, ws.docs, opts.edited);
         } catch (error) {
           items = [];
           inputError = error.message;
@@ -439,40 +439,13 @@ export function stitchPanel(ws) {
           offDocs();
           offLoad();
           offSelect();
-          releaseStitchInputs(items);
+          releaseLayoutInputs(items);
           ws.drawCustom = null;
           ws.render();
         },
       };
     },
   };
-}
-
-/** 只有显式选择原图才可在有遮挡时覆盖自动选择。 */
-function sourcePicker(ws, opts, cancel) {
-  let chosen = false;
-  const note = hint("");
-  const control = seg([[false, "列表原图"], [true, "各自编辑"]], false, edited => {
-    chosen = true;
-    if (opts.edited === edited) return;
-    opts.edited = edited;
-    sync();
-    cancel();
-  });
-  control.setAttribute("aria-label", "图片来源");
-
-  function sync() {
-    const masked = maskCount(ws);
-    if (!ws.docs.length) chosen = false;
-    if (!chosen) opts.edited = masked > 0;
-    control.set(opts.edited);
-    ws.warnIfOriginal(!opts.edited, "「列表原图」会导出打码前的图片。需要保留遮挡时，请选择「各自编辑」。");
-    note.textContent = opts.edited
-      ? "保留每张图各自的裁剪、打码、调色等单图编辑。未编辑的图按原图处理。"
-      : "忽略画布编辑，包括裁剪和打码。仅使用原文件。";
-    return masked;
-  }
-  return { node: group("图片来源", control, note), sync };
 }
 
 /* ---------------- 转 PDF ---------------- */

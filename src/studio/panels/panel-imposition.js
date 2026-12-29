@@ -21,16 +21,17 @@ import {
 import { createPdfBlob } from "../../core/pdf.js";
 import { makeCanvas, ctx2d, encodeCanvas } from "../../core/encode.js";
 import { exportJob } from "../export-job.js";
+import { printSources } from "../layout-source.js";
 
 /**
  * 把一面印张画到 ctx 上。纯绘制，页序和几何全来自 planPrint。
  * @param ctx 目标画布
  * @param side planPrint 的一面
- * @param images 每页的图（index = page - 1），可能缺页
+ * @param paint 每页图片和绘制方法（index = page - 1），可能缺页
  * @param opts 归一化后的参数
  * @param pxPerMm 缩放
  */
-function drawSide(ctx, side, images, opts, pxPerMm, sheet, showGuides) {
+function drawSide(ctx, side, paint, opts, pxPerMm, sheet, showGuides) {
   const { w: SW, h: SH } = sheet;
   const W = SW * pxPerMm;
   const H = SH * pxPerMm;
@@ -53,7 +54,7 @@ function drawSide(ctx, side, images, opts, pxPerMm, sheet, showGuides) {
       }
       continue;
     }
-    const img = images[slot.page - 1];
+    const img = paint.images[slot.page - 1];
     if (!img) continue;
 
     const fit = fitInto(img.width, img.height, box, opts.rotate);
@@ -72,8 +73,11 @@ function drawSide(ctx, side, images, opts, pxPerMm, sheet, showGuides) {
     if (fit.rotated) ctx.rotate(-Math.PI / 2);
     const dw = (fit.rotated ? fit.h : fit.w);
     const dh = (fit.rotated ? fit.w : fit.h);
-    ctx.drawImage(img, -dw / 2, -dh / 2, dw, dh);
-    ctx.restore();
+    try {
+      paint.drawImage(ctx, img, -dw / 2, -dh / 2, dw, dh);
+    } finally {
+      ctx.restore();
+    }
 
     if (showGuides) {
       ctx.save();
@@ -119,6 +123,7 @@ export function impositionPanel(ws) {
 
       const info = el("div.stats");
       const previewNote = el("div.preview-note");
+      const source = printSources(ws, () => { job.cancel(); onSelect(); });
 
       const modeSeg = seg(MODES.map(([k, l]) => [k, l]), pc.mode, (k) => {
         pc.mode = k;
@@ -232,7 +237,10 @@ export function impositionPanel(ws) {
         const sheet = sheetSize(o);
 
         ws.drawCustom = () => {
-          if (!plan.length || !ws.docs.length) return;
+          if (!plan.length || !source.items.length) {
+            ws.canvas.width = ws.canvas.height = 0;
+            return;
+          }
           const side = plan[Math.min(which, plan.length - 1)];
           if (!side) return;
 
@@ -247,7 +255,7 @@ export function impositionPanel(ws) {
           c.style.height = `${c.height}px`;
           const ctx = c.getContext("2d");
           ctx.clearRect(0, 0, c.width, c.height);
-          drawSide(ctx, side, ws.docs.map((d) => d.source), o, k, sheet, showGuides);
+          drawSide(ctx, side, source.paint(which), o, k, sheet, showGuides);
           ws.preview = {
             width: c.width,
             height: c.height,
@@ -259,6 +267,11 @@ export function impositionPanel(ws) {
       }
 
       function refresh() {
+        if (source.error) {
+          info.replaceChildren(hint(source.error));
+          previewNote.textContent = "";
+          return;
+        }
         const plan = currentPlan();
         const o = normalize(pc);
         const sheet = sheetSize(o);
@@ -329,6 +342,7 @@ export function impositionPanel(ws) {
       const job = exportJob(ws, {
         title: "导出印张",
         maxDocs: MAX_PAGES,
+        valid: source.valid,
         async execute({ docs, signal, update }) {
           const plan = currentPlan();
           if (!plan.length) throw new Error("排不出印张，请检查纸张和页边距");
@@ -336,11 +350,11 @@ export function impositionPanel(ws) {
           const sheet = sheetSize(o);
           const width = mmToPx(sheet.w, o.dpi);
           const height = mmToPx(sheet.h, o.dpi);
-          const images = docs.map(d => d.source);
+          const paint = source.paint();
           const base = stripExt(baseName(docs[0].file.name)) || "booklet";
           const canvas = makeCanvas(width, height);
           const ctx = ctx2d(canvas);
-          const drawPage = side => drawSide(ctx, side, images, o, width / sheet.w, sheet, false);
+          const drawPage = side => drawSide(ctx, side, paint, o, width / sheet.w, sheet, false);
           const jpegQuality = quality;
           try {
             if (fmt === "pdf") {
@@ -370,18 +384,23 @@ export function impositionPanel(ws) {
 
       function onDocs() {
         which = 0;
+        onSelect();
+      }
+      function onSelect() {
+        source.sync();
         draw();
         refresh();
       }
 
       const offDocs = ws.on("docs", onDocs);
       const offLoad = ws.on("load", onDocs);
-
-      draw();
-      refresh();
+      const offSelect = ws.on("select", onSelect);
+      onDocs();
 
       return {
+        keepOnDocChange: true,
         nodes: [
+          source.node,
           group("装订方式", modeSeg, hint(NOTE)),
           group("纸张", paperBox, field("页边距", margin.input, margin.out), gapField),
           group(
@@ -401,6 +420,8 @@ export function impositionPanel(ws) {
           job.dispose();
           offDocs();
           offLoad();
+          offSelect();
+          source.dispose();
           ws.drawCustom = null;
           ws.render();
         },

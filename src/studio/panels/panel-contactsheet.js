@@ -33,6 +33,7 @@ import { formatBytes, stripExt, baseName } from "../../core/format.js";
 import { field, formatSeg, group, hint, primaryBtn, ghostBtn, slider, chips, statRow } from "../controls.js";
 import { el } from "../../ui/dom.js";
 import { exportJob } from "../export-job.js";
+import { printSources } from "../layout-source.js";
 
 const CHIP_PAPERS = PAPERS.map(([k, label]) => [k, label]);
 const CHIP_ORDERS = ORDERS.map(([k, label]) => [k, label]);
@@ -48,6 +49,7 @@ export function contactSheetPanel(ws) {
       const info = el("div.stats");
       const preview = el("div.hint");
       const sheets = el("div.stats");
+      const source = printSources(ws, () => { job.cancel(); onDocs(); });
       let page = 0;
       const prev = ghostBtn("上一页", () => { page--; draw(); });
       const next = ghostBtn("下一页", () => { page++; draw(); });
@@ -139,7 +141,7 @@ export function contactSheetPanel(ws) {
           ws.toast("先拖几张图片进来");
           return;
         }
-        opts.cols = autoCols(ws.docs, opts);
+        opts.cols = autoCols(source.items, opts);
         opts.rows = 0;
         cols.set(opts.cols);
         draw();
@@ -187,9 +189,8 @@ export function contactSheetPanel(ws) {
 
       /** 当前版面。所有绘制/统计都读它，避免各处各算一遍。 */
       function layout() {
-        const imgs = ws.docs.map((d) => ({ width: d.width, height: d.height }));
         const names = ws.docs.map((d) => d.file.name);
-        return planSheets(imgs, opts, names);
+        return planSheets(source.items, opts, names);
       }
 
       function draw() {
@@ -201,11 +202,11 @@ export function contactSheetPanel(ws) {
         prev.hidden = next.hidden = plan.pageCount < 2;
         prev.disabled = page === 0;
         next.disabled = page >= plan.pageCount - 1;
-        if (!ws.docs.length) {
-          info.replaceChildren(statRow("提示", "先拖几张图片进来"));
+        if (!source.items.length) {
+          info.replaceChildren(statRow("提示", source.error || "先拖几张图片进来"));
           sheets.replaceChildren();
           preview.textContent = "";
-          ws.drawCustom = null;
+          ws.drawCustom = () => { ws.canvas.width = ws.canvas.height = 0; };
           ws.render();
           return;
         }
@@ -248,14 +249,12 @@ export function contactSheetPanel(ws) {
           ctx.clearRect(0, 0, c.width, c.height);
           // 以实际导出的页面坐标绘制，缩放到预览范围，避免高 DPI 时纸张右侧和底部被裁掉。
           ctx.save();
-          ctx.scale(c.width / fullW, c.height / fullH);
-          paintSheet(ctx, cells, plan, opts, {
-            images: ws.docs.map((d) => d.source),
-            drawImage: (cx, src, x, y, w, h) => {
-              cx.drawImage(src, x, y, w, h);
-            },
-          });
-          ctx.restore();
+          try {
+            ctx.scale(c.width / fullW, c.height / fullH);
+            paintSheet(ctx, cells, plan, opts, source.paint(page));
+          } finally {
+            ctx.restore();
+          }
           ws.preview = { width: c.width, height: c.height, out: { width: fullW, height: fullH }, scale: k };
         };
         ws.render();
@@ -264,7 +263,7 @@ export function contactSheetPanel(ws) {
       /** 真正按导出尺寸画一页（预览是缩过的，导出必须原尺寸）。 */
       const job = exportJob(ws, {
         title: "导出联系表",
-        valid: () => range.node.hidden || (range.valid() && order.length > 0),
+        valid: () => source.valid() && (range.node.hidden || (range.valid() && order.length > 0)),
         async execute({ docs, signal, update }) {
           const plan = layout();
           if (!plan.pageCount) throw new Error("这张表是空的");
@@ -274,10 +273,9 @@ export function contactSheetPanel(ws) {
           const base = (stripExt(baseName(docs[0].file.name)) || "sheet") + "-sheet";
           const w = mmToPx(plan.sheet.w, settings.dpi);
           const h = mmToPx(plan.sheet.h, settings.dpi);
-          const images = docs.map(d => d.source);
           const canvas = makeCanvas(w, h);
           const ctx = ctx2d(canvas);
-          const paint = { images, drawImage: (cx, src, x, y, ww, hh) => cx.drawImage(src, x, y, ww, hh) };
+          const paint = source.paint();
           try {
             if (format === "pdf" || (zip && plan.pageCount > 1)) {
               const pdf = format === "pdf";
@@ -316,17 +314,18 @@ export function contactSheetPanel(ws) {
       });
 
       const onDocs = () => {
-        // 图变了，栏数自动值也跟着失效，但用户手动选的不动
+        source.sync();
         draw();
       };
       const offDocs = ws.on("docs", onDocs);
       const offLoad = ws.on("load", onDocs);
       const offSelect = ws.on("select", onDocs);
-      draw();
+      onDocs();
 
       return {
         keepOnDocChange: true,
         nodes: [
+          source.node,
           group("版面", paperBox, field("栏数", cols.input, cols.out), field("页边距", margin.input, margin.out), field("格间距", gutter.input, gutter.out), orderBox, autoBtn),
           group(
             "格子下面的字",
@@ -344,6 +343,7 @@ export function contactSheetPanel(ws) {
           offDocs();
           offLoad();
           offSelect();
+          source.dispose();
           ws.drawCustom = null;
           ws.render();
         },
