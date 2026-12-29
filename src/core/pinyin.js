@@ -1,38 +1,26 @@
-// 汉字 → 拼音首字母。搜索框里打 "qt" 就能找到「切图」，不必切输入法。
-//
-// 表由 scripts/pinyin-table.py 离线生成（pypinyin 逐标签按上下文算，再逐字投票），
-// 运行时只是一张定长字符串：没有依赖、没有运行时转换开销。
-// **只覆盖现有工具名与分组名里出现的 361 个字** —— 表外的字退化成它自己
-// （搜不到首字母，但原文照样搜得到）。
-//
-// 多音字：4 条标签的读音跟"逐字投票"的结果不同（都是多音字），单独列在 OVERRIDES 里。
-// 改标签名之后跑一遍 scripts/pinyin-table.py 重新生成，别手改这张表。
-
-const TABLE = "一y丁d万w专z丝s中z二e交j件j仿f伪w低d体t信x修x倒d做z像x元y充c光g克k全q内n写x冰b冲c减j出c分f切q划h列l别b刮g到d制z刷s刻k剪j加j动d包b化h匹p区q半b卡k印y卷j压y去q叉c双s反f取q变b叠d可k台t合h向x告g呢n噪z回h图t圆y地d坐z块k域y堆d填t增z墨m处c复f多d大d天t头t套t奥a始s子z孔k字z容r寸c对d射s尔e尺c局j展z属s嵌q工g差c布b带d帧z常c幅f干g平p序x应y度d开k异y式s引y强q形x彩c影y径j恢h息x感g成c截j打d扫s批p投t抖d抠k拆c拉l拓t拟n拼p振z换h据j排p接j揉r描m撕s放f故g效x散s数s整z文w断d方f旋x无w旧j时s明m星x映y晒s晕y景j智z暗a曝b曲q替t木m术s机j束s条t极j果g查c标b栈z校j样y格g梯t检j模m正z比b气q水s污w油y法f波b注z洗x浮f液y深s混h清q渍z渐j渗s溢y滤l漆q漏l火h点d烫t照z片p版b状z率l玻b理l璃l用y画h留l畸j痕h瘦s白b皮p盒h盖g盲m直z相x看k眼y矢s石s码m碎s碧b磨m离l私s移y稿g空k窗c立l章z笔b符f等d筒t粒l糊h系x素s索s紫z红h级j纸z纹w线x织z绘h维w编b缘y缝f缩s网w置z老l联l胶j能n脏z自z致z色s艺y芒m花h蒙m蓝l虚x蚀s蜡l血x衡h补b表b裁c裂l装z裱b视s览l觉j角j警j订d记j设s证z识s诊z误w调d豆d负f质z贴t赛s距j身s转z轴z边b达d迷m选x透t通t速s道d遮z部b配p重z量l金j铃l铺p锈x锐r键j镜j长c间j阴y阶j降j陷x隐y障z雕d雨y雪x雾w面m革g顿d预y频p颗k题t颜y马m高g鬼g黑h齐q龟j";
-
-const MAP = new Map();
-for (let i = 0; i < TABLE.length; i += 2) MAP.set(TABLE[i], TABLE[i + 1]);
-
+// scripts/pinyin-table.py 由工具名和侧栏别名离线生成。名称变化后请重建。
+// 表外汉字跳过，拉丁字母与数字保留。整词读音优先，用来区分「调色」和「色调」等。
+const TABLE = "一yi 丁ding 万wan 专zhuan 丝si 中zhong 二er 交jiao 件jian 仿fang 伪wei 低di 体ti 信xin 修xiu 倒dao 做zuo 像xiang 元yuan 充chong 光guang 克ke 全quan 内nei 写xie 冰bing 冲chong 减jian 出chu 分fen 切qie 划hua 列lie 别bie 刮gua 到dao 制zhi 刷shua 刻ke 剪jian 割ge 加jia 动dong 包bao 化hua 匹pi 区qu 半ban 卡ka 印yin 卷juan 压ya 去qu 参can 叉cha 双shuang 反fan 取qu 变bian 叠die 可ke 台tai 合he 向xiang 告gao 呢ne 噪zao 回hui 图tu 圆yuan 地di 坐zuo 块kuai 域yu 堆dui 填tian 增zeng 墨mo 处chu 复fu 多duo 大da 天tian 头tou 套tao 奥ao 始shi 子zi 孔kong 字zi 容rong 寸cun 对dui 射she 尔er 尺chi 局ju 展zhan 属shu 嵌qian 工gong 差cha 布bu 带dai 帧zhen 常chang 幅fu 干gan 平ping 序xu 应ying 度du 开kai 异yi 式shi 引yin 强qiang 形xing 彩cai 影ying 径jing 恢hui 息xi 感gan 成cheng 截jie 打da 扫sao 批pi 投tou 抖dou 抠kou 拆chai 拉la 拓ta 拟ni 拼pin 振zhen 换huan 据ju 排pai 接jie 揉rou 描miao 撕si 放fang 故gu 效xiao 散san 数shu 整zheng 文wen 断duan 方fang 旋xuan 无wu 旧jiu 时shi 明ming 星xing 映ying 晒shai 晕yun 景jing 智zhi 暗an 曝bao 曲qu 替ti 木mu 术shu 机ji 束shu 条tiao 极ji 果guo 查cha 标biao 栈zhan 校jiao 样yang 格ge 案an 梯ti 检jian 模mo 正zheng 比bi 气qi 水shui 污wu 油you 法fa 波bo 注zhu 洗xi 浮fu 液ye 深shen 混hun 清qing 渍zi 渐jian 渗shen 溢yi 滤lv 漆qi 漏lou 火huo 点dian 烫tang 照zhao 片pian 版ban 状zhuang 率lv 玻bo 理li 璃li 用yong 画hua 留liu 畸ji 痕hen 瘦shou 白bai 皮pi 盒he 盖gai 盲mang 直zhi 相xiang 看kan 眼yan 矢shi 石shi 码ma 碎sui 碧bi 磨mo 离li 私si 移yi 稿gao 空kong 窗chuang 立li 章zhang 笔bi 符fu 等deng 筒tong 粒li 糊hu 系xi 素su 索suo 紫zi 红hong 级ji 纸zhi 纹wen 线xian 织zhi 绘hui 维wei 编bian 缘yuan 缝feng 缩suo 网wang 置zhi 老lao 联lian 胶jiao 能neng 脏zang 自zi 致zhi 色se 艺yi 芒mang 花hua 蒙meng 蓝lan 虚xu 蚀shi 蜡la 血xie 衡heng 补bu 表biao 裁cai 裂lie 装zhuang 裱biao 视shi 览lan 觉jue 角jiao 警jing 订ding 记ji 设she 证zheng 识shi 诊zhen 误wu 调diao 豆dou 负fu 质zhi 贴tie 赛sai 距ju 身shen 转zhuan 轴zhou 边bian 达da 迷mi 选xuan 透tou 通tong 速su 道dao 遮zhe 部bu 配pei 重zhong 量liang 金jin 铃ling 铺pu 锈xiu 锐rui 键jian 镜jing 长chang 间jian 阴yin 阶jie 降jiang 陷xian 隐yin 障zhang 雕diao 雨yu 雪xue 雾wu 面mian 革ge 顿dun 预yu 频pin 颗ke 题ti 颜yan 马ma 高gao 鬼gui 黑hei 齐qi 龟jun";
+const MAP = new Map(TABLE.split(" ").map(pair => [pair[0], pair.slice(1)]));
 const OVERRIDES = new Map([
-  ["一级调色", "yjts"],
-  ["分色调整", "fstz"],
-  ["双重曝光", "scbg"],
-  ["调色", "ts"]
+  ["JPEG重编码", ["jpegchongbianma", "jpegzbm"]],
+  ["一级调色", ["yijitiaose", "yjts"]],
+  ["分色调整", ["fensetiaozheng", "fstz"]],
+  ["双重曝光", ["shuangchongbaoguang", "scbg"]],
+  ["色彩调整", ["secaitiaozheng", "sctz"]],
+  ["调整尺寸", ["tiaozhengchicun", "tzcc"]],
+  ["调色", ["tiaose", "ts"]]
 ]);
 
-/**
- * 一段文本的拼音首字母（小写、去掉空白；拉丁字母与数字原样保留，表外的字丢掉）。
- * 同一段文本在 OVERRIDES 里有专门写法时以它为准。
- */
-export function initials(text) {
+function spell(text, short) {
   const flat = String(text ?? "").replace(/\s+/g, "");
   const hit = OVERRIDES.get(flat);
-  if (hit) return hit;
+  if (hit) return hit[short ? 1 : 0];
   let out = "";
   for (const ch of flat) {
     if (ch >= "\u4e00" && ch <= "\u9fff") {
-      const letter = MAP.get(ch);
-      if (letter) out += letter;
+      const word = MAP.get(ch);
+      if (word) out += short ? word[0] : word;
     } else {
       out += ch.toLowerCase();
     }
@@ -40,7 +28,14 @@ export function initials(text) {
   return out;
 }
 
-/** 表里有没有这个字 —— 给「补表」用的自检，不参与搜索 */
+export function initials(text) {
+  return spell(text, true);
+}
+
+export function fullPinyin(text) {
+  return spell(text, false);
+}
+
 export function hasLetter(ch) {
   return MAP.has(ch);
 }

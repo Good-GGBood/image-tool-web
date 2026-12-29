@@ -1,4 +1,4 @@
-// 工具搜索：225 个工具散在三个功能区里，找起来全靠记位置。
+// 工具搜索与侧栏共用工具目录。
 // 这里给一个搜索框 —— 打两个字就跳过去，最近用过的排在前面。
 //
 // 「最近」不在这里记：命令带最左边那条「最近」组已经在记了（core/recent.js），
@@ -9,7 +9,7 @@
 
 import { el } from "../ui/dom.js";
 import { modKey } from "./shell.js";
-import { rank } from "../core/fuzzy.js";
+import { createToolSearch } from "../core/tool-search.js";
 
 const RESULT_MAX = 12;
 const SEARCH_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.4 15.4 4.6 4.6"/></svg>`;
@@ -34,13 +34,13 @@ export function createSearch({ entries, onPick, recent = () => [] }) {
   const input = el("input.fz-input", {
     type: "search",
     role: "combobox", "aria-expanded": "true", "aria-controls": "search-options",
-    placeholder: "输入工具名、拼音首字母或命令…",
+    placeholder: "输入工具名、拼音、常用说法或命令…",
     "aria-label": "搜索工具",
     autocomplete: "off",
     spellcheck: "false",
   });
   const listBox = el("div#search-options.fz-list", { role: "listbox", "aria-label": "匹配到的工具" });
-  const empty = el("p.fz-empty", { text: "没有匹配的工具。试试「裁剪」「噪声」「二维码」，或者直接打命令名。" });
+  const empty = el("p.fz-empty", { text: "没有匹配的工具。试试「九宫格」「去定位」或拼音 yasuo。" });
   const panel = el("div.fz-panel", { role: "dialog", "aria-modal": "true", "aria-label": "工具搜索" }, input, listBox, empty);
   const backdrop = el("div.fz-backdrop", { hidden: "" }, panel);
 
@@ -55,18 +55,10 @@ export function createSearch({ entries, onPick, recent = () => [] }) {
   let rows = [];
   let active = 0;
 
-  const fields = (e) => [
-    [e.label, 3],
-    [e.cmd, 2],
-    [e.alias || "", 2.5],
-    // 拼音首字母略低于命令名：打 qt 时「切图」跟命令名 qietu 一样准，但原文命中永远更可信
-    [e.pinyin || "", 1.8],
-    [`${e.tab} / ${e.group}`, 1.2],
-  ];
+  const search = createToolSearch(entries);
 
   /** 空查询时先列最近用过的，再补前几个工具 —— 打开就有东西可选 */
   function candidates() {
-    if (input.value.trim()) return entries;
     const used = recent();
     const head = used.map((c) => byCmd.get(c)).filter(Boolean);
     const rest = entries.filter((e) => !used.includes(e.cmd));
@@ -75,7 +67,7 @@ export function createSearch({ entries, onPick, recent = () => [] }) {
 
   function render() {
     const q = input.value.trim();
-    const ranked = q ? rank(q, candidates(), { fields, limit: RESULT_MAX }) : candidates().slice(0, RESULT_MAX).map((item) => ({ item, hits: [], score: 0 }));
+    const ranked = q ? search(q, RESULT_MAX) : candidates().slice(0, RESULT_MAX).map(item => ({ item, hits: [] }));
     rows = ranked.map((r) => r.item);
     if (active >= rows.length) active = Math.max(0, rows.length - 1);
 
@@ -91,7 +83,7 @@ export function createSearch({ entries, onPick, recent = () => [] }) {
             dataset: { cmd: e.cmd },
           },
           el("span.fz-name", {}, highlight(e.label, r.hits)),
-          el("span.fz-where", { text: e.pinyin ? `${e.tab} · ${e.group} · ${e.pinyin}` : `${e.tab} · ${e.group}` }),
+          el("span.fz-where", { text: r.keyword ? `${r.keyword} · ${e.tab}` : [e.tab, e.group, e.pinyin].filter(Boolean).join(" · ") }),
         );
         // 别用 el() 的 class 属性：那是直接覆盖 className，会把 .fz-row 一起抹掉
         if (i === active) btn.classList.add("is-active");

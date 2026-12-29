@@ -2,8 +2,22 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
-import { hasLetter, initials } from "../src/core/pinyin.js";
+import { fullPinyin, hasLetter, initials } from "../src/core/pinyin.js";
 import { rank } from "../src/core/fuzzy.js";
+
+test("全拼覆盖工具名、侧栏别名和多音字，保留旧版简写", () => {
+  assert.equal(fullPinyin("切图"), "qietu");
+  assert.equal(fullPinyin("调整尺寸"), "tiaozhengchicun");
+  assert.equal(fullPinyin("色彩调整"), "secaitiaozheng");
+  assert.equal(fullPinyin("调色"), "tiaose");
+  assert.equal(fullPinyin("色调匹配"), "sediaopipei");
+  assert.equal(fullPinyin("双重曝光"), "shuangchongbaoguang");
+  assert.equal(fullPinyin("JPEG 重编码"), "jpegchongbianma");
+  assert.equal(initials("JPEG 重编码"), "jpegzbm");
+  assert.equal(fullPinyin("长截图拼接"), "changjietupinjie");
+  assert.equal(fullPinyin("套用参数"), "taoyongcanshu");
+  assert.equal(fullPinyin("配色方案"), "peisefangan");
+});
 
 test("initials：常见工具名", () => {
   assert.equal(initials("切图"), "qt");
@@ -59,7 +73,7 @@ test("app.js 里每个中文标签都能算出一串合法首字母（表没漏�
     .map((m) => m[1])
     .filter((s) => /[\u4e00-\u9fff]/.test(s));
   assert.ok(labels.length > 200, `只找到 ${labels.length} 个标签，正则是不是坏了`);
-  const bad = labels.filter((s) => !/^[a-z0-9]+$/.test(initials(s)));
+  const bad = labels.filter(s => [...s].some(ch => /[\u4e00-\u9fff]/.test(ch) && !hasLetter(ch)));
   assert.deepEqual(bad, []);
 });
 

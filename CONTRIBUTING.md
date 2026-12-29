@@ -82,6 +82,7 @@ npm run memcheck -- 5261 --rounds 4
 - 先为计算逻辑写测试，覆盖默认参数、极小图片、透明像素和极值；默认效果不应改变图片。
 - 同步编辑状态初始化、预览、快照及恢复、实际导出。验证多图独立性，以及撤销和重做。预览截图不能替代导出文件验证。
 - 用已有控件构建面板，切换时解除监听和清理资源。新工具需注册加载器、标签和图标，并更新工具计数断言、文档与搜索。
+- 改动工具名或侧栏别名后，在安装了 `pypinyin==0.55.0` 的开发环境中运行 `python scripts/pinyin-table.py`，一并提交生成的 `src/core/pinyin.js`。常用说法维护在 `src/core/tool-search.js`。用 `node --test test/pinyin.test.js test/tool-search.test.js` 检查所有工具。
 - 检查键盘焦点、窄屏、明暗主题、空图状态。新增公共资源时更新 `vite.config.js` 中的离线清单，缓存版本由构建自动生成，策略见 `src/service-worker.js`。
 - 引用第三方代码或素材时保留许可及作者信息，更新 [第三方声明](THIRD_PARTY_NOTICES.md)。提交前确认你有权按项目许可贡献这些内容。
 

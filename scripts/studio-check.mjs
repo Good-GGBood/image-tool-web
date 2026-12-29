@@ -48,6 +48,46 @@ async function exportedPixels(x, y) {
 try {
   await page.goto(url + "?tool=crop", { waitUntil: "networkidle" });
   assert.ok(await page.getByText("水平翻转", { exact: true }).isDisabled());
+  const input = page.locator(".fz-input");
+  const first = page.locator(".fz-row").first();
+  await page.locator(".fz-btn").focus();
+  await page.keyboard.press("Control+k");
+  for (const [query, expected] of [
+    ["九宫格", "split"], ["去定位", "metastrip"], ["ＴＯＰＤＦ", "topdf"],
+    ["tú piàn yā suō", "compress"], ["qt", "split"], ["tiao se", "adjust"],
+  ]) {
+    await input.fill(query);
+    assert.equal(await first.getAttribute("data-cmd"), expected, query);
+    assert.equal(await first.locator(".fz-hit").count(), 0, query);
+  }
+  await input.fill("图");
+  await page.keyboard.press("ArrowDown");
+  assert.equal(await input.getAttribute("aria-activedescendant"), "result-1");
+  await page.keyboard.press("ArrowUp");
+  assert.equal(await input.getAttribute("aria-activedescendant"), "result-0");
+  await input.fill("没有这个功能");
+  assert.equal(await input.getAttribute("aria-activedescendant"), null);
+  assert.ok(await page.locator(".fz-empty").isVisible());
+  await page.keyboard.press("Escape");
+  assert.ok(await page.locator(".fz-btn:focus").count());
+  await page.setViewportSize({ width: 320, height: 600 });
+  await page.keyboard.press("/");
+  await input.fill("图");
+  assert.ok(await page.locator(".fz-list").evaluate(el => el.scrollWidth <= el.clientWidth));
+  await input.fill("去定位");
+  assert.match(await first.locator(".fz-where").innerText(), /去定位/);
+  await input.dispatchEvent("keydown", { key: "Enter", isComposing: true });
+  assert.ok(await input.isVisible(), "输入法确认候选词时不应打开工具");
+  await page.keyboard.press("Enter");
+  await title("隐私体检");
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.keyboard.press("Control+k");
+  assert.equal(await first.getAttribute("data-cmd"), "metastrip");
+  await input.fill("裁剪");
+  assert.equal(await first.locator(".fz-hit").count(), 2);
+  await page.keyboard.press("Enter");
+  await title("裁剪");
+  console.log("工具搜索的全拼、常用说法、键盘、输入法、最近使用与窄屏通过");
   const buffer = Buffer.from(await page.evaluate(() => {
     const c = document.createElement("canvas");
     c.width = 2400;
