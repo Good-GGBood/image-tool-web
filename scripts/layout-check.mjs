@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { launchBrowser, studioUrl } from "./browser.mjs";
+import { zipEntries } from "./zip-entries.mjs";
 
 const browser = await launchBrowser();
 const page = await browser.newPage({ serviceWorkers: "block" });
@@ -169,6 +170,38 @@ try {
   await button("靠下").click();
   console.log("拼接各自编辑与原图、真实透明预览、横向对齐和排序节点复用通过");
 
+  await page.keyboard.press("Control+k");
+  await page.locator(".fz-input").fill("crop");
+  await page.locator('.fz-row[data-cmd="crop"]').click();
+  await button("顺时针 90°").click();
+  await page.keyboard.press("Control+k");
+  await page.locator(".fz-input").fill("split");
+  await page.locator('.fz-row[data-cmd="split"]').click();
+  await button("四宫格").click();
+  const view = () => page.locator("#stage canvas").first().evaluate(c => [
+    c.width, c.height, ...c.getContext("2d").getImageData(c.width / 2, c.height / 2, 1, 1).data,
+  ]);
+  const editedView = await view();
+  assert.deepEqual(editedView, [96, 144, 0, 0, 0, 255]);
+  const tiles = zipEntries(await save("切开并下载 ZIP", "edited-2x2.zip"));
+  assert.equal(tiles.length, 4);
+  for (const [i, { name, data }] of tiles.entries()) {
+    assert.equal(name, "edited-0" + (i + 1) + ".png");
+    const w = data.readUInt32BE(16), h = data.readUInt32BE(20);
+    const [inner, outer] = await sampleImage(data, [
+      [i % 2 ? 3 : w - 4, i < 2 ? h - 4 : 3], [i % 2 ? w - 3 : 2, i < 2 ? 2 : h - 3],
+    ]);
+    assert.deepEqual([w * 2, h * 2, ...inner], editedView);
+    assert.deepEqual(outer, [255, 0, 0, 255]);
+  }
+  await button("原始图片").click();
+  assert.ok(await page.locator(".mask-note").isVisible());
+  assert.deepEqual(await view(), [144, 96, 255, 0, 0, 255]);
+  const plainTile = zipEntries(await save("切开并下载 ZIP", "edited-2x2.zip"))[0].data;
+  assert.deepEqual([plainTile.readUInt32BE(16), plainTile.readUInt32BE(20)], [72, 48]);
+  assert.deepEqual(await sampleImage(plainTile, [[69, 45]]), [[255, 0, 0, 255]]);
+  console.log("切图预览与 ZIP 四块的旋转、遮挡交界和原图切换通过");
+
   const many = Array.from({ length: 14 }, (_, i) => ({ ...red, name: "frame-" + i + ".png" }));
   await load("contactsheet", many);
   await range("分辨率", 72);
@@ -302,15 +335,11 @@ try {
   await side.getByText("2 块（1 × 2）").waitFor();
   await cancel(split);
   const zip = await save(split, "tiny-1x2.zip");
-  let at = 0;
-  for (const n of [1, 2]) {
-    assert.equal(zip.readUInt32LE(at), 0x04034b50);
-    const start = at + 30 + zip.readUInt16LE(at + 26);
-    assert.equal(zip.toString("utf8", at + 30, start), "tiny-0" + n + ".png");
-    assert.deepEqual([zip.readUInt32BE(start + 16), zip.readUInt32BE(start + 20)], [1, 1]);
-    at = start + zip.readUInt32LE(at + 18);
+  const tiny = zipEntries(zip);
+  assert.deepEqual(tiny.map(e => e.name), ["tiny-01.png", "tiny-02.png"]);
+  for (const { data } of tiny) {
+    assert.deepEqual([data.readUInt32BE(16), data.readUInt32BE(20)], [1, 1]);
   }
-  assert.equal(zip.readUInt32LE(at), 0x02014b50);
   console.log("1 × 2 像素小图的九宫格自动缩到两块，编号、尺寸和取消均正常");
 
   await load("stitch", [red, blue]);

@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { launchBrowser, studioUrl } from "./browser.mjs";
+import { zipEntries } from "./zip-entries.mjs";
 import { writePngMeta } from "../src/core/metawrite.js";
 
 // IFD0 指向 ExifIFD。时间和偏移按独立的规范标签号写入。
@@ -144,16 +145,9 @@ try {
   assert.match(report, /east.jpg → 跳过，包含打码/);
   assert.match(report, /plain.png → 跳过，没有匹配/);
   assert.match(report, /other.webp → 跳过，不支持/);
-  let pos = 0;
-  for (const [name, expected] of [["image-001.jpg", jpeg], ["image-002.jpg", jpeg], ["image-004.png", png]]) {
-    assert.equal(zip.readUInt32LE(pos), 0x04034b50);
-    const end = pos + 30 + zip.readUInt16LE(pos + 26);
-    assert.equal(zip.toString("utf8", pos + 30, end), name);
-    const data = end + zip.readUInt16LE(pos + 28);
-    pos = data + zip.readUInt32LE(pos + 18);
-    assert.deepEqual(zip.subarray(data, pos), expected);
-  }
-  assert.equal(zip.readUInt32LE(pos), 0x02014b50);
+  const entries = zipEntries(zip);
+  assert.deepEqual(entries.map(e => e.name), ["image-001.jpg", "image-002.jpg", "image-004.png"]);
+  assert.deepEqual(entries.map(e => e.data), [jpeg, jpeg, png]);
   assert.ok(!zip.includes("personal.png") && !zip.includes("PrivateName"));
   await page.goto(studioUrl() + "?tool=metastrip");
   await input.setInputFiles([noMeta, other]);

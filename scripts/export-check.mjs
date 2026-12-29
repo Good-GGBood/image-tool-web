@@ -1,6 +1,7 @@
 // node scripts/export-check.mjs [port]。只用内存中的合成图和临时下载。
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { zipEntries } from "./zip-entries.mjs";
 import { launchBrowser, studioUrl } from "./browser.mjs";
 
 const browser = await launchBrowser();
@@ -14,34 +15,21 @@ const downloadButton = side.locator(".btn-primary");
 const act = text => side.getByText(text, { exact: true }).click();
 const target = side.locator("input[type=text]").first();
 function pngEntries(zip) {
-  const entries = [];
-  let p = 0;
-  while (zip.readUInt32LE(p) === 0x04034b50) {
-    const length = zip.readUInt16LE(p + 26);
-    const name = zip.toString("utf8", p + 30, p + 30 + length);
-    const start = p + 30 + length + zip.readUInt16LE(p + 28);
-    assert.equal(zip.toString("hex", start, start + 4), "89504e47");
-    entries.push([name, zip.readUInt32BE(start + 16), zip.readUInt32BE(start + 20)]);
-    p = start + zip.readUInt32LE(p + 18);
-  }
-  assert.equal(zip.readUInt32LE(p), 0x02014b50);
-  return entries;
+  return zipEntries(zip).map(({ name, data }) => {
+    assert.equal(data.toString("hex", 0, 4), "89504e47");
+    return [name, data.readUInt32BE(16), data.readUInt32BE(20)];
+  });
 }
 async function pngPixel(zip, index, center = false) {
-  let pos = 0;
-  for (let i = 0; i <= index; i++) {
-    const start = pos + 30 + zip.readUInt16LE(pos + 26) + zip.readUInt16LE(pos + 28);
-    pos = start + zip.readUInt32LE(pos + 18);
-    if (i !== index) continue;
-    return page.evaluate(async ({ bytes, center }) => {
-      const bitmap = await createImageBitmap(new Blob([new Uint8Array(bytes)]));
-      const { width, height } = bitmap;
-      const ctx = new OffscreenCanvas(width, height).getContext("2d");
-      ctx.drawImage(bitmap, 0, 0);
-      bitmap.close();
-      return [...ctx.getImageData(center ? width >> 1 : 0, center ? height >> 1 : 0, 1, 1).data];
-    }, { bytes: Array.from(zip.subarray(start, pos)), center });
-  }
+  const { data } = zipEntries(zip)[index];
+  return page.evaluate(async ({ bytes, center }) => {
+    const bitmap = await createImageBitmap(new Blob([new Uint8Array(bytes)]));
+    const { width, height } = bitmap;
+    const ctx = new OffscreenCanvas(width, height).getContext("2d");
+    ctx.drawImage(bitmap, 0, 0);
+    bitmap.close();
+    return [...ctx.getImageData(center ? width >> 1 : 0, center ? height >> 1 : 0, 1, 1).data];
+  }, { bytes: Array.from(data), center });
 }
 
 async function download() {

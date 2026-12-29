@@ -4,7 +4,9 @@
 import { el } from "../../ui/dom.js";
 import { formatBytes, stripExt, baseName } from "../../core/format.js";
 import { createZip } from "../../core/zip.js";
-import { exportImage } from "../../core/pipeline.js";
+import { exportImage, renderToCanvas } from "../../core/pipeline.js";
+import { outputSize } from "../../core/transform.js";
+import { effectOptsOf } from "../workspace.js";
 import { createPdfBlob, SIZES } from "../../core/pdf.js";
 import { DEFAULT as SPLIT_DEFAULT, PRESETS as SPLIT_PRESETS, clampCount, sliceGrid, computeSlices, splitLines, sliceName } from "../../core/split.js";
 import { MODES, ALIGNS, FITS, DEFAULT as STITCH_DEFAULT, computeLayout, stitchSize } from "../../core/stitch.js";
@@ -29,9 +31,21 @@ export function splitPanel(ws) {
     title: "切图",
     desc: "按行列切成小块，打包成一个 ZIP。九宫格、长图分段都行。",
     build() {
-      const opts = { ...SPLIT_DEFAULT, format: "png", quality: 0.92 };
+      const opts = { ...SPLIT_DEFAULT, format: "png", quality: 0.92, edited: true };
       const info = el("div.stats");
       const overlay = ws.overlay("split");
+      const source = seg([[true, "当前成品"], [false, "原始图片"]], true, edited => {
+        if (opts.edited === edited) return;
+        job.cancel();
+        opts.edited = edited;
+        onLoad();
+      });
+      source.setAttribute("aria-label", "图片来源");
+      const note = hint("");
+      function size() {
+        if (!ws.doc) return { width: 12, height: 12 };
+        return opts.edited ? outputSize(ws.state) : ws.doc;
+      }
 
       const cols = slider({
         min: 1, max: 12, value: opts.cols, format: (v) => `${v} 列`,
@@ -62,11 +76,12 @@ export function splitPanel(ws) {
       });
 
       function paintLines() {
-        if (ws.doc) overlay.paint(splitLines(opts.cols, opts.rows, ws.doc.width, ws.doc.height));
+        if (!ws.doc) return;
+        const { width, height } = size();
+        overlay.paint(splitLines(opts.cols, opts.rows, width, height));
       }
       function refresh() {
-        const w = ws.doc?.width ?? 12;
-        const h = ws.doc?.height ?? 12;
+        const { width: w, height: h } = size();
         const grid = sliceGrid(w, h, opts);
         cols.input.max = String(Math.min(12, w));
         rows.input.max = String(Math.min(12, h));
@@ -82,7 +97,7 @@ export function splitPanel(ws) {
         info.replaceChildren(
           statRow("块数", slices.length + " 块（" + grid.cols + " × " + grid.rows + "）"),
           statRow("每块尺寸", box),
-          statRow("原图", w + " × " + h),
+          statRow("切分尺寸", w + " × " + h),
         );
         if (grid.cols !== opts.cols || grid.rows !== opts.rows) info.append(statRow("提示", "已按像素数减少行列，避免空切片"));
       }
@@ -91,19 +106,35 @@ export function splitPanel(ws) {
         title: "切开并下载 ZIP",
         async execute({ signal, update }) {
           const doc = ws.doc;
-          const grid = sliceGrid(doc.width, doc.height, opts);
-          const slices = computeSlices(doc.width, doc.height, grid);
+          const { width, height } = size();
+          const grid = sliceGrid(width, height, opts);
+          const slices = computeSlices(width, height, grid);
           const base = stripExt(baseName(doc.file.name)) || "image";
-          const { format, quality } = opts;
+          const { format, quality, edited } = opts;
           const entries = [];
-          for (const [i, s] of slices.entries()) {
-            signal.throwIfAborted();
-            update("正在切分第 " + (i + 1) + " / " + slices.length + " 块…");
-            const res = await exportImage(doc.source, {
-              crop: { x: s.x, y: s.y, w: s.w, h: s.h }, rotate: 0, flipH: false, flipV: false, resize: null,
-            }, { format, quality, signal });
-            entries.push({ name: sliceName(base, s, grid.cols, grid.rows) + "." + res.ext, blob: res.blob });
+          if (!(await supportsFormat(format))) throw new Error("当前浏览器不支持这个格式，请换一种格式");
+          signal.throwIfAborted();
+          // 先渲染整张成品，避免水印重复、跨切线的遮挡错位以及滤镜在边界处断开。
+          // 未编辑的文档直接按源图裁切，省去一张全尺寸画布。
+          let finished;
+          try {
+            if (edited && (doc.edited || ws.regions.length)) {
+              if (width * height > HARD_MAX_PIXELS) throw new Error("成品像素过多，请先缩小图片尺寸");
+              update("正在生成切分用的成品…");
+              finished = renderToCanvas(doc.source, ws.state, effectOptsOf(ws, {})).canvas;
+            }
+            for (const [i, s] of slices.entries()) {
+              signal.throwIfAborted();
+              update("正在切分第 " + (i + 1) + " / " + slices.length + " 块…");
+              const res = await exportImage(finished ?? doc.source, {
+                crop: { x: s.x, y: s.y, w: s.w, h: s.h }, rotate: 0, flipH: false, flipV: false, resize: null,
+              }, { format, quality, signal });
+              entries.push({ name: sliceName(base, s, grid.cols, grid.rows) + "." + res.ext, blob: res.blob });
+            }
+          } finally {
+            if (finished) finished.width = finished.height = 0;
           }
+          signal.throwIfAborted();
           update("正在打包…");
           const blob = await createZip(entries, { signal });
           return {
@@ -113,18 +144,23 @@ export function splitPanel(ws) {
         },
       });
 
-      const onLoad = () => { ws.setPreviewMode("full"); ws.showOverlay("split"); ws.render(); refresh(); };
+      const onLoad = () => {
+        ws.warnIfOriginal(!opts.edited && !!ws.regions.length, "原始图片会导出打码前的内容。需要保留遮挡时请选择「当前成品」。");
+        note.textContent = opts.edited ? "保留裁剪、旋转、打码和调色等单图编辑。" : "仅切分原始图片，忽略画布编辑。";
+        ws.setPreviewMode(opts.edited ? "output" : "original");
+        ws.showOverlay("split");
+        ws.render();
+        refresh();
+      };
       const offLoad = ws.on("load", onLoad);
       const offSelect = ws.on("select", onLoad);
       const offPreview = ws.on("preview", paintLines);
 
-      ws.setPreviewMode("full");
-      ws.showOverlay("split");
-      if (ws.doc) onLoad();
-      else refresh();
+      onLoad();
 
       return {
         nodes: [
+          group("图片来源", source, note),
           group("预设", presetBox),
           group("行列", field("列数", cols.input, cols.out), field("行数", rows.input, rows.out)),
           group("输出格式", fmtSeg, qualityField),

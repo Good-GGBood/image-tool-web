@@ -206,7 +206,8 @@ export function createWorkspace(host) {
     }
 
     // 自绘面板（留白填充、圆角卡片、镜面倒影、万花筒、贴纸描边、拉直、透视校正、镜头畸变、拼接）画的是加工后的成片，没有"原样"可对照
-    compareBtn.hidden = Boolean(ws.drawCustom);
+    const original = ws.previewMode === "original";
+    compareBtn.hidden = Boolean(ws.drawCustom) || original;
     canvas.classList.toggle("preview-grid", !ws.drawCustom);
     if (ws.drawCustom) {
       ws.comparison.close();
@@ -219,7 +220,8 @@ export function createWorkspace(host) {
       return;
     }
 
-    const s = ws.previewMode === "full" ? cropView() : ws.state;
+    if (original) ws.comparison.close();
+    const s = original ? createState(doc.width, doc.height) : ws.previewMode === "full" ? cropView() : ws.state;
     const out = outputSize(s);
     const pv = fitPreview(out.width, out.height, PREVIEW_MAX);
     const boxW = Math.max(80, stage.clientWidth - 40);
@@ -235,8 +237,10 @@ export function createWorkspace(host) {
 
     const ctx = canvas.getContext("2d");
     paintSource(ctx, doc, s, pv);
-    if (ws.regions.length) applyRegions(ctx, canvasRegions(ws.regions, s, pv));
-    ws.editor.paintEffects(ws, ctx, pv, out);
+    if (!original) {
+      if (ws.regions.length) applyRegions(ctx, canvasRegions(ws.regions, s, pv));
+      ws.editor.paintEffects(ws, ctx, pv, out);
+    }
     ws.comparison.refresh(s, pv);
 
     paintOverlays();
@@ -842,7 +846,7 @@ export function createWorkspace(host) {
   // ---------- 前后对比 ----------
   compareBtn.addEventListener("click", () => {
     if (ws.comparison.active) ws.comparison.close();
-    else if (ws.doc && !ws.drawCustom) {
+    else if (ws.doc && !ws.drawCustom && ws.previewMode !== "original") {
       ws.comparison.open(ws.previewMode === "full" ? cropView() : ws.state, ws.preview);
     }
   });
