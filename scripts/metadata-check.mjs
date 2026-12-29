@@ -91,6 +91,10 @@ try {
   assert.ok(await save.isDisabled());
   const batch = side.getByRole("button", { name: "批量清理并下载 ZIP" });
   assert.ok(await batch.isDisabled());
+  await page.locator(".doc-open").first().click();
+  await side.getByText("全勾了「留」，导出就是原样").waitFor();
+  assert.ok(await batch.isDisabled());
+  await page.locator(".doc-open").last().click();
   await act("全删");
   const next = page.waitForEvent("download");
   await save.click();

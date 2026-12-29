@@ -749,8 +749,8 @@ export function createWorkspace(host) {
     }
     if (fresh) resetHistory();
     else syncHistory();
-    // 新旧图都要重新绑定面板，否则滑杆仍写在上一张的参数对象上。
-    emit("history", { snapshot: snapshot(), canUndo: history.canUndo(), canRedo: history.canRedo() });
+    // 切换当前图时只有绑定单图参数的面板需要重建。
+    emit("history", { switchedDoc: true, snapshot: snapshot(), canUndo: history.canUndo(), canRedo: history.canRedo() });
   }
 
   /** 当前这张的整份参数（「套用参数」面板要用） */

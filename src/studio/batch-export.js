@@ -81,6 +81,7 @@ export function batchExport(ws, { opts, target, canApply }) {
     },
   });
   job.progress.classList.add("batch-progress");
-  const off = ws.on("docs", previewName);
-  return { ...job, settings, previewName, dispose() { off(); job.dispose(); } };
+  const offDocs = ws.on("docs", previewName);
+  const offLoad = ws.on("load", previewName);
+  return { ...job, settings, previewName, dispose() { offDocs(); offLoad(); job.dispose(); } };
 }

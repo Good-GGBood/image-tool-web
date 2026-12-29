@@ -271,6 +271,7 @@ export function metaStripPanel(ws) {
       draw();
 
       return {
+        keepOnDocChange: true,
         nodes: [
           group("体检结果", stats, verdictEl, listBox),
           group(

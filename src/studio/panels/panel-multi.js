@@ -389,6 +389,7 @@ export function stitchPanel(ws) {
       onDocs();
 
       return {
+        keepOnDocChange: true,
         nodes: [
           source.node,
           group("顺序", hint("按这个顺序拼。↑ ↓ 调整位置。"), orderHost),
@@ -426,6 +427,7 @@ function sourcePicker(ws, opts, cancel) {
 
   function sync() {
     const masked = maskCount(ws);
+    if (!ws.docs.length) chosen = false;
     if (!chosen) opts.edited = masked > 0;
     control.set(opts.edited);
     ws.warnIfOriginal(!opts.edited, "「列表原图」会导出打码前的图片。需要保留遮挡时，请选择「各自编辑」。");
@@ -526,6 +528,7 @@ export function topdfPanel(ws) {
       refresh();
 
       return {
+        keepOnDocChange: true,
         nodes: [
           source.node,
           group("页面", field("导出页码", range), pageNote),
@@ -579,6 +582,7 @@ export function batchPanel(ws) {
       refresh();
 
       return {
+        keepOnDocChange: true,
         nodes: [
           source.node,
           group("输出格式", fmtSeg, qualityField),

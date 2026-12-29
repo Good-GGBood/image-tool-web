@@ -123,6 +123,9 @@ try {
   assert.equal(downloads, prior);
   await rangeInput.fill("２－１，2");
   await side.getByText("导出顺序 2 → 1", { exact: true }).waitFor();
+  await docs.nth(1).click();
+  assert.equal(await rangeInput.inputValue(), "２－１，2");
+  assert.equal(await button("逐页自动").getAttribute("aria-pressed"), "true");
   const editedPages = checkPdf(await save(pdf, "blue.pdf"), [portrait, landscape], [[24, 48], [144, 96]]);
   const [center, outside] = await sampleImage(editedPages[1], [[72, 48], [5, 5]]);
   assert.ok(center.slice(0, 3).every(channel => channel < 8), JSON.stringify(center));
@@ -147,6 +150,9 @@ try {
   assert.ok(await row.evaluate(n => n.isConnected), "调整间距不应重建排序列表");
   await row.dispose();
   await side.getByLabel("成品最大边长（像素）").fill("84");
+  await docs.first().click();
+  assert.equal(await side.getByLabel("成品最大边长（像素）").inputValue(), "84");
+  assert.equal(await button("透明").getAttribute("aria-pressed"), "true");
   const preview = await page.locator("#stage canvas").first().evaluate(c => {
     const ctx = c.getContext("2d");
     return [c.width, c.height, getComputedStyle(c).backgroundImage.includes("gradient"),

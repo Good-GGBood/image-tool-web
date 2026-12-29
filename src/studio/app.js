@@ -636,7 +636,7 @@ function boot() {
     ws.setPanel(def.title, def.desc, ...built.nodes);
     ws.setToolLabel(def.title);
     ws.setStepLabel?.(def.title);
-    current = { key: cmd, dispose: built.dispose };
+    current = { key: cmd, dispose: built.dispose, keepOnDocChange: built.keepOnDocChange };
 
     ws.side.scrollTop = scroll;
     ribbon.setActive(cmd, null);
@@ -766,9 +766,12 @@ function boot() {
   booting = false;
   ribbon.setTab("home");
 
-  // 撤销/重做把工作区状态换掉了，当前面板的滑杆还停在旧值 —— 整块重建一次最省事，
-  // 面板本来就从 ws 读初值。重建会丢面板里的临时参数（比如还没导出的格式选择），这是有意的取舍。
-  ws.on("history", () => { if (current) openPanel(current.key, true); });
+  // 单图面板绑定当前图的参数对象，需要重建。多图面板可自行响应 load / select / docs，
+  // 保留正在填写的页码、文件名前缀等设置。撤销与重做仍需读取还原后的状态。
+  ws.on("history", change => {
+    if (!current || (change.switchedDoc && current.keepOnDocChange)) return;
+    openPanel(current.key, true);
+  });
 
   // 首屏参数：manifest 的快捷方式与外部链接用 /?tool=compress 直达某个工具
   const wanted = new URLSearchParams(location.search).get("tool");

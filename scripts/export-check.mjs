@@ -175,11 +175,15 @@ try {
   console.log("单图连点、手动取消、切图和切工具自动取消、重试和状态条复位通过");
 
   await page.goto(studioUrl() + "?tool=batch");
-  await input.setInputFiles(["a.png", "a-3.png", "a.png", "A.PNG"].map(file));
-  await page.locator(".doc-open").nth(3).waitFor();
+  await input.setInputFiles(["a.png", "a-3.png"].map(file));
+  await page.locator(".doc-open").nth(1).waitFor();
   await act("PNG");
   await side.getByLabel("最大边长（像素）").fill("48");
   await target.fill("1 B");
+  await input.setInputFiles(["a.png", "A.PNG"].map(file));
+  await page.locator(".doc-open").nth(3).waitFor();
+  assert.equal(await side.getByLabel("最大边长（像素）").inputValue(), "48");
+  assert.equal(await target.inputValue(), "1 B");
   let downloads = 0;
   page.on("download", () => downloads++);
   await downloadButton.evaluate(button => { button.click(); button.click(); });
@@ -217,6 +221,8 @@ try {
   await side.getByLabel("统一编号前缀").fill("样图");
   await side.getByLabel("最大边长（像素）").fill("256");
   await target.fill("");
+  await page.locator(".doc-open").first().click();
+  assert.equal(await side.getByLabel("统一编号前缀").inputValue(), "样图");
   const numbered = pngEntries(await download());
   assert.deepEqual(numbered, [1,2,3,4].map(i => ["样图-00" + i + ".png", 96, 60]));
   assert.equal(downloads, 2);
