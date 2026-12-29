@@ -15,6 +15,7 @@ import { HARD_MAX_PIXELS } from "../../core/decode.js";
 import { paintStitch, releaseLayoutInputs, layoutInputs } from "../layout-source.js";
 import { exportJob } from "../export-job.js";
 import { batchExport, exportDocument } from "../batch-export.js";
+import { maskCount } from "../batch-source.js";
 import { pagePicker } from "../page-picker.js";
 import { sourcePicker } from "../source-picker.js";
 import {
@@ -540,10 +541,11 @@ export function topdfPanel(ws) {
 export function batchPanel(ws) {
   return {
     title: "批量",
-    desc: "按列表顺序导出 ZIP，可统一设置图片格式、体积上限和最大边长。",
+    desc: "可指定图片序号和顺序，统一设置格式、体积上限和最大边长后下载 ZIP。",
     build() {
       const opts = { format: "webp", quality: 0.8, target: null };
       const source = sourcePicker(ws, opts, () => batch.cancel());
+      const range = pagePicker("按列表从 1 开始计数。", () => { batch.cancel(); refresh(); }, "图片序号");
       const info = el("div.stats");
       const fmtSeg = formatSeg(IMG_FORMATS, opts.format, (f) => {
         opts.format = f;
@@ -558,16 +560,18 @@ export function batchPanel(ws) {
       const target = targetSizeControl(opts, q.input);
 
       function refresh() {
-        const total = ws.docs.reduce((s, d) => s + d.file.size, 0);
-        const masked = source.sync();
+        source.sync();
+        const docs = batch.refreshSelection();
+        const total = docs.reduce((s, d) => s + d.file.size, 0);
+        const masked = maskCount(ws, docs);
         info.replaceChildren(
-          statRow("张数", `${ws.docs.length} 张`),
+          statRow("张数", `${docs.length} 张 / 共 ${ws.docs.length} 张`),
           statRow("原始总体积", formatBytes(total)),
           ...(masked ? [statRow("含打码框", masked + " 张")] : []),
         );
       }
 
-      const batch = batchExport(ws, { opts, target });
+      const batch = batchExport(ws, { opts, target, range });
       const offDocs = ws.on("docs", refresh);
       const offLoad = ws.on("load", refresh);
       const offSelect = ws.on("select", refresh);
@@ -579,6 +583,7 @@ export function batchPanel(ws) {
           source.node,
           group("输出格式", fmtSeg, qualityField),
           group("目标体积", field("每张上限", target.input), target.note),
+          group("导出范围", range.node),
           batch.settings,
           group("待处理", info, batch.progress, batch.button),
         ],

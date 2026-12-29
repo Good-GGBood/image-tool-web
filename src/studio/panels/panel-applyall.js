@@ -1,7 +1,7 @@
 // 「套用到全部」：把当前调好的效果，一次套到列表中的所有图片上，打包成一个 ZIP。
 //
 // 跟「批量」（panel-multi.js 的 batchPanel）不是一回事，这是这个面板存在的理由：
-//   批量       —— 只转格式、压体积、按最大边长等比缩小，不套用编辑效果。
+//   批量       —— 按指定顺序导出原图或各自编辑，统一控制格式、体积和最大边长。
 //   套用到全部 —— 把当前工作区里调好的那套东西（调色、曲线、锐化、各种效果、水印）
 //                 原样套到每一张上。参数就是你此刻看到的那张图的样子。
 
@@ -42,6 +42,7 @@ export function applyAllPanel(ws) {
       const target = targetSizeControl(opts, q.input);
 
       function refresh() {
+        batch.previewName();
         const { labels } = describeActive(ws, effectDefaults());
         info.replaceChildren(
           statRow("张数", `${ws.docs.length} 张`),

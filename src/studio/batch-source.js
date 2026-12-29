@@ -9,8 +9,8 @@ export function limitOutput(state, edge) {
   return { ...state, resize: { w: fit.width, h: fit.height } };
 }
 
-export function maskCount(ws) {
-  return ws.docs.filter(doc => (doc === ws.doc ? ws.regions : doc.snap?.regions)?.length).length;
+export function maskCount(ws, docs = ws.docs) {
+  return docs.filter(doc => (doc === ws.doc ? ws.regions : doc.snap?.regions)?.length).length;
 }
 
 /** 只借用源图与附加素材，不激活文档、不改动撤销记录。 */

@@ -18,9 +18,9 @@ export function exportDocument(ws, doc, edited, params, maxEdge = 0) {
   return exportImage(doc.source, state, options);
 }
 
-export function batchExport(ws, { opts, target, canApply }) {
+export function batchExport(ws, { opts, target, canApply, range }) {
   const apply = !!canApply;
-  const title = apply ? "套用到全部并下载 ZIP" : "全部处理并下载 ZIP";
+  const title = apply ? "套用到全部并下载 ZIP" : "处理并下载 ZIP";
   const prefix = el("input", {
     type: "text", maxlength: 64, placeholder: "留空沿用原名", oninput: previewName,
   });
@@ -31,29 +31,44 @@ export function batchExport(ws, { opts, target, canApply }) {
     field("统一编号前缀", prefix), example,
   );
 
-  function numbering() {
+  let order;
+  function selected(docs) {
+    return order ? order.map(i => docs[i]) : docs;
+  }
+
+  function refreshSelection() {
+    order = range?.read(ws.docs.length);
+    previewName();
+    return selected(ws.docs);
+  }
+
+  function numbering(count) {
     const value = prefix.value.trim().replace(/[\\/]/g, "_");
-    const digits = Math.max(3, String(ws.docs.length).length);
+    const digits = Math.max(3, String(count).length);
     return (name, i) => value ? value + "-" + String(i + 1).padStart(digits, "0") : stripExt(baseName(name)) || "image";
   }
   function previewName() {
-    const first = numbering()(ws.docs[0]?.file.name || "image", 0);
+    const count = order?.length ?? ws.docs.length;
+    example.hidden = !count;
+    if (!count) return;
+    const first = numbering(count)(ws.docs[order?.[0] ?? 0].file.name, 0);
     const [name] = zipNames([first + "." + EXT[opts.format]]);
     example.textContent = "示例文件名 " + name + "。重名时自动加序号。";
   }
-  previewName();
 
   const job = exportJob(ws, {
     title,
     valid() {
+      if (range && !range.valid()) return false;
       if (!target.input.reportValidity() || (!apply && !edge.reportValidity())) return false;
       if (!apply || canApply()) return true;
       ws.toast("当前没有可套用的效果，可用「批量处理」转格式。");
       return false;
     },
-    async execute({ docs, signal, update }) {
+    async execute({ docs: all, signal, update }) {
+      const docs = selected(all);
       const { format, quality, target: targetBytes } = opts;
-      const nameOf = numbering();
+      const nameOf = numbering(docs.length);
       const perImage = !apply && opts.edited;
       const maxEdge = edge.value ? edge.valueAsNumber : 0;
       const state = apply ? structuredClone(ws.state) : null;
@@ -81,7 +96,5 @@ export function batchExport(ws, { opts, target, canApply }) {
     },
   });
   job.progress.classList.add("batch-progress");
-  const offDocs = ws.on("docs", previewName);
-  const offLoad = ws.on("load", previewName);
-  return { ...job, settings, previewName, dispose() { offDocs(); offLoad(); job.dispose(); } };
+  return { ...job, settings, previewName, refreshSelection };
 }
