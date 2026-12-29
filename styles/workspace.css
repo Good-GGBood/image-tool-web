@@ -6,6 +6,10 @@ body { overflow: hidden; }
 input, textarea { caret-color: var(--accent); accent-color: var(--action); }
 .field input[aria-invalid="true"] { border-color: var(--warn); }
 .batch-progress { overflow-wrap: anywhere; }
+.batch-example { white-space: pre-line; overflow-wrap: anywhere; }
+.batch-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.batch-fields > .field { min-width: 0; margin-bottom: 8px; }
+.batch-numbering { margin-bottom: 10px; }
 button { touch-action: manipulation; }
 button:disabled { cursor: not-allowed; }
 #app {

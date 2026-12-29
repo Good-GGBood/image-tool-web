@@ -1,7 +1,8 @@
 // 「批量处理」和「套用到全部」共享文件命名、进度、取消与打包。
 import { overridesForAll, stateFor } from "../core/applyall.js";
 import { EXT } from "../core/encode.js";
-import { baseName, formatBytes, stripExt } from "../core/format.js";
+import { formatBytes } from "../core/format.js";
+import { batchNames, MAX_START } from "../core/batch-names.js";
 import { exportImage } from "../core/pipeline.js";
 import { createZip, zipNames } from "../core/zip.js";
 import { el } from "../ui/dom.js";
@@ -22,13 +23,27 @@ export function batchExport(ws, { opts, target, canApply, range }) {
   const apply = !!canApply;
   const title = apply ? "套用到全部并下载 ZIP" : "处理并下载 ZIP";
   const prefix = el("input", {
-    type: "text", maxlength: 64, placeholder: "留空沿用原名", oninput: previewName,
+    type: "text", maxlength: 64, placeholder: "留空沿用原名", oninput: rename,
   });
+  const start = el("input", {
+    type: "number", min: 0, max: MAX_START, step: 1, value: 1, required: true, oninput: rename,
+  });
+  const padding = el("select", { onchange: rename },
+    el("option", { value: "auto", text: "自动" }),
+    el("option", { value: "0", text: "不补零" }),
+    ...[2, 3, 4, 5, 6].map(n => el("option", { value: n, text: n + " 位" })),
+  );
+  const original = el("input", { type: "checkbox", onchange: rename });
+  const options = el("div.batch-numbering", { hidden: true },
+    el("div.batch-fields", {}, field("起始编号", start), field("编号位数", padding)),
+    el("label.ce-check", {}, original, el("span", { text: "编号后保留原文件名" })),
+  );
   const example = hint("");
+  example.classList.add("batch-example");
   const edge = el("input", { type: "number", min: 1, step: 1, placeholder: "留空保持原尺寸" });
   const settings = group("输出文件",
     !apply && field("最大边长（像素）", edge),
-    field("统一编号前缀", prefix), example,
+    field("统一编号前缀", prefix), options, example,
   );
 
   let order;
@@ -43,24 +58,38 @@ export function batchExport(ws, { opts, target, canApply, range }) {
   }
 
   function numbering(count) {
-    const value = prefix.value.trim().replace(/[\\/]/g, "_");
-    const digits = Math.max(3, String(count).length);
-    return (name, i) => value ? value + "-" + String(i + 1).padStart(digits, "0") : stripExt(baseName(name)) || "image";
+    return batchNames(count, {
+      prefix: prefix.value, start: start.valueAsNumber, padding: padding.value, original: original.checked,
+    });
+  }
+  function rename() {
+    job.cancel();
+    previewName();
   }
   function previewName() {
     const count = order?.length ?? ws.docs.length;
+    options.hidden = !prefix.value.trim();
+    start.disabled = options.hidden;
+    start.setAttribute("aria-invalid", String(!start.validity.valid));
     example.hidden = !count;
     if (!count) return;
-    const first = numbering(count)(ws.docs[order?.[0] ?? 0].file.name, 0);
-    const [name] = zipNames([first + "." + EXT[opts.format]]);
-    example.textContent = "示例文件名 " + name + "。重名时自动加序号。";
+    if (!start.validity.valid) {
+      example.textContent = "起始编号需要填写 0 到 " + MAX_START + " 之间的整数。";
+      return;
+    }
+    const naming = numbering(count);
+    const file = i => ws.docs[order?.[i] ?? i].file.name;
+    const sample = Array.from({ length: Math.min(3, count) }, (_, i) => naming.entry(file(i), i, EXT[opts.format]));
+    const names = zipNames(sample);
+    example.textContent = "示例文件名 " + names.join("\n") +
+      (count > names.length ? "\n等 " + count + " 张" : "") + "。重名时自动加序号。\n压缩包 " + naming.archive(file(0), apply);
   }
 
   const job = exportJob(ws, {
     title,
     valid() {
       if (range && !range.valid()) return false;
-      if (!target.input.reportValidity() || (!apply && !edge.reportValidity())) return false;
+      if (!target.input.reportValidity() || (!apply && !edge.reportValidity()) || !start.reportValidity()) return false;
       if (!apply || canApply()) return true;
       ws.toast("当前没有可套用的效果，可用「批量处理」转格式。");
       return false;
@@ -68,7 +97,7 @@ export function batchExport(ws, { opts, target, canApply, range }) {
     async execute({ docs: all, signal, update }) {
       const docs = selected(all);
       const { format, quality, target: targetBytes } = opts;
-      const nameOf = numbering(docs.length);
+      const naming = numbering(docs.length);
       const perImage = !apply && opts.edited;
       const maxEdge = edge.value ? edge.valueAsNumber : 0;
       const state = apply ? structuredClone(ws.state) : null;
@@ -86,15 +115,14 @@ export function batchExport(ws, { opts, target, canApply, range }) {
           : await exportDocument(ws, doc, perImage, params, maxEdge);
         signal.throwIfAborted();
         if (!res.reached) missed++;
-        entries.push({ name: nameOf(doc.file.name, i) + "." + res.ext, blob: res.blob });
+        entries.push({ name: naming.entry(doc.file.name, i, res.ext), blob: res.blob });
       }
       update("正在打包…", "取消打包");
       const zip = await createZip(entries, { signal });
       signal.throwIfAborted();
-      const base = stripExt(baseName(docs[0].file.name)) || "images";
       const note = "已打包 " + entries.length + " 张，共 " + formatBytes(zip.size) +
         (missed ? "，其中 " + missed + " 张超过体积上限。" : "。");
-      return { blob: zip, name: base + (apply ? "-applied.zip" : "-batch.zip"), note };
+      return { blob: zip, name: naming.archive(docs[0].file.name, apply), note };
     },
   });
   job.progress.classList.add("batch-progress");

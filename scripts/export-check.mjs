@@ -32,10 +32,11 @@ async function pngPixel(zip, index, center = false) {
   }, { bytes: Array.from(data), center });
 }
 
-async function download() {
+async function download(expectedName) {
   const pending = page.waitForEvent("download");
   await downloadButton.click();
   const file = await pending;
+  if (expectedName) assert.equal(file.suggestedFilename(), expectedName);
   const data = await readFile(await file.path());
   await file.delete();
   return data;
@@ -211,7 +212,7 @@ try {
   await target.fill("");
   await page.locator(".doc-open").first().click();
   assert.equal(await side.getByLabel("统一编号前缀").inputValue(), "样图");
-  const numbered = pngEntries(await download());
+  const numbered = pngEntries(await download("样图-batch.zip"));
   assert.deepEqual(numbered, [1,2,3,4].map(i => ["样图-00" + i + ".png", 96, 60]));
   assert.equal(downloads, 2);
   const range = side.getByLabel("导出图片序号");
@@ -232,6 +233,24 @@ try {
   await side.getByLabel("统一编号前缀").fill("样图");
   assert.deepEqual(pngEntries(await download()), [["样图-001.png", 96, 60]]);
   assert.equal(downloads, 4);
+  await range.fill("2-1");
+  const serial = side.getByLabel("起始编号");
+  const digits = side.getByLabel("编号位数");
+  await serial.fill("-1");
+  await downloadButton.click();
+  assert.equal(await serial.getAttribute("aria-invalid"), "true");
+  assert.equal(downloads, 4);
+  await serial.fill("9");
+  await digits.selectOption("4");
+  await side.getByLabel("编号后保留原文件名").check();
+  await side.getByText(/样图-0009-a-3\.png\s+样图-0010-a\.png/).waitFor();
+  await page.locator(".doc-open").first().click();
+  assert.equal(await serial.inputValue(), "9");
+  assert.deepEqual(pngEntries(await download("样图-batch.zip")), [["样图-0009-a-3.png", 96, 60], ["样图-0010-a.png", 96, 60]]);
+  await serial.fill("");
+  await side.getByLabel("统一编号前缀").fill("");
+  assert.ok(await serial.isHidden());
+  assert.deepEqual(pngEntries(await download("a-3-batch.zip")), [["a-3.png", 96, 60], ["a.png", 96, 60]]);
   console.log("ZIP 真实下载、取消、重名、编号、体积上限、指定图号与倒序去重通过");
   async function tool(cmd) {
     await page.keyboard.press("Control+k");
@@ -243,7 +262,7 @@ try {
   await tool("applyall");
   await act("PNG");
   await side.getByLabel("统一编号前缀").fill("旋转");
-  const rotated = pngEntries(await download());
+  const rotated = pngEntries(await download("旋转-applied.zip"));
   assert.deepEqual(rotated, [1, 2, 3, 4].map(i => ["旋转-00" + i + ".png", 60, 96]));
   console.log("套用到全部的旋转尺寸与编号均通过");
   await page.goto(studioUrl() + "?tool=curves");
