@@ -132,6 +132,45 @@ try {
   assert.deepEqual(await names(), ["图1.png"]);
   assert.equal(await docs.first().getAttribute("draggable"), "false");
   console.log("缩略图切换、键盘移动、拖动、窄屏排序、取消和恢复导入顺序通过");
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await tool("batch");
+  const prefix = page.locator(".side").getByLabel("统一编号前缀");
+  await prefix.fill("编辑中");
+  // 只分发页面内的模拟事件，不读写系统剪贴板。
+  await page.evaluate(bytes => {
+    window.transferFile = (target, type, name, mime = "image/png", text = "") => {
+      const data = new DataTransfer();
+      if (name) data.items.add(new File([new Uint8Array(bytes)], name, { type: mime }));
+      if (text) data.setData("text/plain", text);
+      const init = { cancelable: true, bubbles: true };
+      const event = type === "paste" ? new ClipboardEvent(type, { ...init, clipboardData: data })
+        : new DragEvent(type, { ...init, dataTransfer: data });
+      target.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+  }, [...buffer]);
+  const stage = page.locator("#stage");
+  const highlighted = () => stage.evaluate(e => e.classList.contains("is-drag"));
+  assert.equal(await prefix.evaluate(e => window.transferFile(e, "paste", "field.png", "image/png", "文字")), false);
+  assert.equal(await stage.evaluate(e => window.transferFile(e, "dragenter", "", "", "普通文字")), false);
+  assert.equal(await highlighted(), false);
+  assert.equal(await stage.evaluate(e => window.transferFile(e, "dragenter", "outside.png")), true);
+  assert.equal(await highlighted(), true);
+  assert.ok(await page.locator(".side").evaluate(e => window.transferFile(e, "drop", "outside.png")));
+  assert.equal(await highlighted(), false);
+  await docs.nth(1).waitFor();
+  assert.equal(await prefix.inputValue(), "编辑中");
+  assert.ok(await stage.evaluate(e => window.transferFile(e, "paste", "fallback.PNG", "application/octet-stream")));
+  await docs.nth(2).waitFor();
+  await page.keyboard.press("Control+k");
+  const search = page.locator(".fz-input");
+  assert.ok(await search.evaluate(e => window.transferFile(e, "drop", "dialog.png")));
+  assert.equal(await search.evaluate(e => window.transferFile(e, "paste", "dialog.png")), false);
+  await page.keyboard.press("Escape");
+  assert.ok(await stage.evaluate(e => window.transferFile(e, "drop", "stage.png")));
+  await docs.nth(3).waitFor();
+  assert.deepEqual(await names(), ["图1.png", "outside.png", "fallback.PNG", "stage.png"]);
+  console.log("页面拖入、通用 MIME 粘贴、输入框和搜索弹窗保护通过");
   assert.deepEqual(errors, []);
   console.log("导入排序、取消、清空、通用 MIME 和跨面板位图释放通过");
 } finally {

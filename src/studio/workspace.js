@@ -17,6 +17,7 @@ import { applyRegions, canvasRegions, sourceRegions } from "../core/redact.js";
 import { createHistory } from "../core/history.js";
 import { remapSnapshot } from "../core/copyedit.js";
 import { formatBytes, baseName, stripExt } from "../core/format.js";
+import { bindFileTransfer } from "../ui/file-transfer.js";
 import { createComparison } from "../ui/comparison.js";
 import { createCropOverlay } from "../ui/crop-overlay.js";
 import { createRedactOverlay } from "../ui/redact-overlay.js";
@@ -1194,24 +1195,7 @@ export function createWorkspace(host) {
   drop.querySelector(".dropzone").addEventListener("click", pick);
   input.addEventListener("change", () => { ws.loadFiles(input.files); input.value = ""; });
 
-  let dragDepth = 0;
-  stage.addEventListener("dragenter", (e) => { e.preventDefault(); dragDepth++; stage.classList.add("is-drag"); });
-  stage.addEventListener("dragover", (e) => e.preventDefault());
-  stage.addEventListener("dragleave", () => { if (--dragDepth <= 0) { dragDepth = 0; stage.classList.remove("is-drag"); } });
-  stage.addEventListener("drop", (e) => {
-    e.preventDefault();
-    dragDepth = 0;
-    stage.classList.remove("is-drag");
-    ws.loadFiles(e.dataTransfer?.files);
-  });
-
-  document.addEventListener("paste", (e) => {
-    if (document.querySelector("dialog[open]") || document.body.classList.contains("is-searching")) return;
-    const items = [...(e.clipboardData?.items ?? [])].filter((i) => i.type.startsWith("image/"));
-    if (!items.length) return;
-    e.preventDefault();
-    ws.loadFiles(items.map((i) => i.getAsFile()).filter(Boolean));
-  });
+  bindFileTransfer(stage, ws.loadFiles);
 
   renderList();
   ws.syncStatus();
