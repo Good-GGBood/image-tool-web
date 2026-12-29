@@ -5,6 +5,7 @@ import { inspectPng } from "../src/core/pnginfo.js";
 import { inspectApng } from "../src/core/apng.js";
 import { framePngs } from "../src/core/apngsplit.js";
 import { readGifFrames } from "../src/core/gifdecode.js";
+import { checkSplitAnimations } from "./split-animation-check.mjs";
 import { launchBrowser, studioUrl } from "./browser.mjs";
 
 const browser = await launchBrowser();
@@ -216,6 +217,7 @@ try {
   await side.getByRole("button", { name: "重新算一遍" }).click();
   await jpegButton.waitFor();
   assert.deepEqual(await page.evaluate(() => window.codecWorkers), stats);
+  await checkSplitAnimations(page);
   assert.deepEqual(errors, []);
   console.log("JPEG 切图、输出像素、取消与无 Worker 回退通过");
 } finally {

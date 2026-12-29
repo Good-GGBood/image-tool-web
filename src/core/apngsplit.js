@@ -32,7 +32,7 @@ function concat(parts) {
 
 /** 把 IHDR 的宽高换成这一帧的矩形宽高，其余字段（位深、色彩类型、压缩、滤波、隔行）原样 */
 function frameHeader(ihdrBody, width, height) {
-  const body = ihdrBody.slice();
+  const body = Uint8Array.from(ihdrBody);
   body.set(u32(width), 0);
   body.set(u32(height), 4);
   return body;
@@ -85,14 +85,15 @@ export function framePngs(bytes, { maxFrames = MAX_FRAMES } = {}) {
           blend: 0,
           delay: 0,
           isDefault: true,
-          png: src.slice(),
+          png: Uint8Array.from(src),
         },
       ],
     };
   }
 
   const total = info.frames;
-  const limit = Math.max(1, Math.min(total, maxFrames));
+  if (!total || total !== info.rects.length) throw new Error("APNG 声明帧数与实际帧数不一致");
+  const limit = Math.max(1, Math.min(total, MAX_FRAMES, Math.floor(maxFrames) || 1));
   const buckets = [];
   let cur = -1;
   let idatForDefault = [];
@@ -101,6 +102,11 @@ export function framePngs(bytes, { maxFrames = MAX_FRAMES } = {}) {
     if (c.type === "fcTL") {
       if (buckets.length >= limit) break;
       const rect = info.rects[buckets.length];
+      if (c.length !== 26 || !rect.width || !rect.height ||
+          rect.x + rect.width > info.width || rect.y + rect.height > info.height) {
+        throw new Error(`第 ${buckets.length + 1} 帧的矩形无效或超出画幅`);
+      }
+      if (rect.dispose > 2 || rect.blend > 1) throw new Error("APNG 帧处理方式无效");
       buckets.push({
         index: buckets.length,
         x: rect.x,

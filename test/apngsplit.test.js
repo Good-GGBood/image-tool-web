@@ -172,6 +172,21 @@ test("maxFrames 传 0 或负数时至少给一帧，不会返回空数组", asyn
   assert.equal(framePngs(bytes, { maxFrames: -3 }).frames.length, 1);
 });
 
+test("拆帧前校验画幅、帧控制方式和声明数量", async () => {
+  const bytes = await apng([solid(8, 8, [255, 0, 0]), solid(8, 8, [0, 0, 255])]);
+  for (const [type, offset, value, error] of [
+    ["fcTL", 7, 0, /矩形/],
+    ["fcTL", 15, 1, /矩形/],
+    ["fcTL", 24, 3, /帧处理/],
+    ["fcTL", 25, 2, /帧处理/],
+    ["acTL", 3, 3, /帧数/],
+  ]) {
+    const copy = bytes.slice();
+    readChunks(copy).find(c => c.type === type).body[offset] = value;
+    assert.throws(() => framePngs(copy), error);
+  }
+});
+
 test("帧矩形与 dispose/blend 原样带出来，面板才有依据合成", async () => {
   const bytes = await apng([solid(16, 16, [9, 9, 9]), solid(16, 16, [8, 8, 8])], { delay: 100 });
   const out = framePngs(bytes);

@@ -2,7 +2,8 @@
 // 每帧的像素由浏览器解（core 只负责把块拼成一张合法静态 PNG），
 // 这里负责按 fcTL 的 dispose / blend 把每帧叠到整幅画布上。
 
-import { makeCanvas, ctx2d, encodeCanvas } from "../../core/encode.js";
+import { apngFrames } from "../apng-frames.js";
+import { encodeCanvas } from "../../core/encode.js";
 import { framePngs, MAX_FRAMES } from "../../core/apngsplit.js";
 import { stripExt, baseName, formatBytes } from "../../core/format.js";
 import { el } from "../../ui/dom.js";
@@ -30,7 +31,7 @@ export function apngSplitPanel(ws) {
       /** 当前选中的这张是不是 PNG —— APNG 在浏览器里也是 image/png，静态 PNG 会在读完被点出来 */
       function isPng() {
         const f = ws.doc?.file;
-        return !!f && (/^image\/png$/i.test(f.type || "") || /\.png$/i.test(f.name || ""));
+        return !!f && (/^image\/a?png$/i.test(f.type || "") || /\.a?png$/i.test(f.name || ""));
       }
 
       /** 这次实际会拆出几帧 */
@@ -104,27 +105,10 @@ export function apngSplitPanel(ws) {
         copy.textContent = "";
         syncButtons();
         const base = stripExt(baseName(ws.doc.file.name)) || "frame";
-        const canvas = makeCanvas(info.width, info.height);
-        const ctx = ctx2d(canvas);
         const files = [];
-        let snapshot = null;
         try {
-          for (let i = 0; i < frames.length; i++) {
-            const f = frames[i];
-            if (i > 0) {
-              const prev = frames[i - 1];
-              // dispose 2 = 把这帧的矩形清成透明；3 = 回到画这帧之前的样子
-              if (prev.dispose === 2) ctx.clearRect(prev.x, prev.y, prev.w, prev.h);
-              else if (prev.dispose === 3 && snapshot) ctx.putImageData(snapshot, 0, 0);
-            }
-            if (f.dispose === 3) snapshot = ctx.getImageData(0, 0, info.width, info.height);
-
-            const bmp = await createImageBitmap(new Blob([f.png], { type: "image/png" }));
-            // blend 0 = 整块替换（含透明），1 = 正常叠上去
-            if (f.blend === 0) ctx.clearRect(f.x, f.y, f.w, f.h);
-            ctx.drawImage(bmp, f.x, f.y);
-            bmp.close?.();
-
+          for await (const canvas of apngFrames(info, frames.length)) {
+            const i = files.length;
             const blob = await encodeCanvas(canvas, { format: "png" });
             files.push(new File([blob], `${base}-${String(i + 1).padStart(2, "0")}.png`, { type: "image/png" }));
             ws.status.show(`拆帧 ${i + 1}/${frames.length}…`);
