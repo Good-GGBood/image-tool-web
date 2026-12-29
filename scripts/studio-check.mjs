@@ -23,9 +23,14 @@ const tool = async (cmd) => {
 const fileInput = page.locator(".workspace > input[type=file]");
 const strip = page.locator(".doc-list .doc-open");
 async function exportedPixels(x, y) {
-  const pending = page.waitForEvent("download");
-  await click(".side .btn-primary");
-  const file = await (await pending).path();
+  // 首次大图编码和浏览器下载可能慢于一般交互。只给下载单独的等待时间，
+  // 点击仍受面板的短超时约束，两者的失败都交给外层处理。
+  const [download] = await Promise.all([
+    page.waitForEvent("download", { timeout: 30000 }),
+    click(".side .btn-primary"),
+  ]);
+  const data = readFileSync(await download.path()).toString("base64");
+  await download.delete();
   return page.evaluate(async ([b64, x, y]) => {
     const img = new Image();
     img.src = "data:image/png;base64," + b64;
@@ -42,7 +47,7 @@ async function exportedPixels(x, y) {
       changes: pixels.filter((v,i) => i && v !== pixels[i-1]).length,
       outside: Math.max(...line(10,10)),
     };
-  }, [readFileSync(file).toString("base64"), x, y]);
+  }, [data, x, y]);
 }
 
 try {
