@@ -3,6 +3,7 @@ import { el } from "../ui/dom.js";
 import { toast } from "../ui/toast.js";
 
 const paths = {
+  copy: '<rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2"/>',
   order: '<path d="M4 6h10M4 12h7m-7 6h4M18 5v14m-4-4 4 4 4-4"/>',
   moveUp: '<path d="m6 15 6-6 6 6"/>',
   moveDown: '<path d="m6 9 6 6 6-6"/>',

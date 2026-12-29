@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { build, preview } from "vite";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
-const suites = ["unit", "subpath", "offline", "startup", "studio", "storage", "import",
+const suites = ["unit", "subpath", "offline", "startup", "studio", "clipboard", "storage", "import",
   "export", "codec", "layout", "metadata", "sweep", "memory"];
 const args = process.argv.slice(2);
 const names = new Set(args.length ? args : suites);

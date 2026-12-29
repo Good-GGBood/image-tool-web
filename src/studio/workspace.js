@@ -18,6 +18,7 @@ import { createHistory } from "../core/history.js";
 import { remapSnapshot } from "../core/copyedit.js";
 import { formatBytes, baseName, stripExt } from "../core/format.js";
 import { bindFileTransfer } from "../ui/file-transfer.js";
+import { canCopyPng, copyPng } from "../ui/image-clipboard.js";
 import { createComparison } from "../ui/comparison.js";
 import { createCropOverlay } from "../ui/crop-overlay.js";
 import { createRedactOverlay } from "../ui/redact-overlay.js";
@@ -40,6 +41,12 @@ export function createWorkspace(host) {
   const canvas = el("canvas");
   const inner = el("div.stage-inner", {}, canvas);
   const drop = emptyStage(file => ws.load(file));
+  const copySupported = canCopyPng();
+  const copyBtn = el("button.sb-btn.sb-copy", {
+    type: "button", hidden: true, "aria-label": "复制单图成品为 PNG",
+    title: "复制当前单图成品（PNG），不含工具的临时选项",
+    html: icon("copy") + "复制",
+  });
   const compareBtn = el("button.compare-btn", {
     type: "button",
     title: "看改之前的样子（拖分界线）",
@@ -84,7 +91,7 @@ export function createWorkspace(host) {
     el("span.sb-item", {}, el("span", { text: "尺寸" }), sbSize),
     el("span.sb-item", {}, el("span", { text: "像素" }), sbPixels),
     el("span.sb-item", {}, el("span", { text: "体积" }), sbWeight),
-    el("span.sb-grow"), compareBtn,
+    el("span.sb-grow"), copyBtn, compareBtn,
     el("span.sb-history", {}, undoBtn, redoBtn, histBtn),
     sbTool,
   );
@@ -201,7 +208,7 @@ export function createWorkspace(host) {
       canvas.style.width = "";
       canvas.style.height = "";
       ws.preview = { width: 0, height: 0, out: { width: 0, height: 0 }, scale: 1 };
-      compareBtn.hidden = true;
+      copyBtn.hidden = compareBtn.hidden = true;
       emit("preview", { preview: ws.preview });
       return;
     }
@@ -209,6 +216,7 @@ export function createWorkspace(host) {
     // 自绘面板（留白填充、圆角卡片、镜面倒影、万花筒、贴纸描边、拉直、透视校正、镜头畸变、拼接）画的是加工后的成片，没有"原样"可对照
     const original = ws.previewMode === "original";
     compareBtn.hidden = Boolean(ws.drawCustom) || original;
+    copyBtn.hidden = !copySupported || compareBtn.hidden;
     canvas.classList.toggle("preview-grid", !ws.drawCustom);
     if (ws.drawCustom) {
       ws.comparison.close();
@@ -1153,23 +1161,34 @@ export function createWorkspace(host) {
     if (!exporting) return;
     const previous = exporting;
     exporting = null;
+    copyBtn.disabled = false;
     status.endExport();
     previous.abort();
   };
-  ws.export = async (opts = {}, prepared = null) => {
+  ws.export = (opts, prepared) => singleOutput(opts, prepared);
+  copyBtn.addEventListener("click", () => {
+    if (!copyBtn.hidden) singleOutput({ format: "png" }, null, true);
+  });
+  async function singleOutput(opts = {}, prepared = null, copying = false) {
     const doc = ws.doc;
     if (!doc) { toast("先选一张图片", { type: "error" }); return null; }
     const state = opts.state || ws.state;
     const format = opts.format || "jpeg";
     if (exporting) return null;
-    exporting = new AbortController();
-    const { signal } = exporting;
-    status.beginExport("正在编码…", ws.cancelExport);
+    const controller = exporting = new AbortController();
+    const { signal } = controller;
+    copyBtn.disabled = true;
+    if (copying) status.beginExport("正在复制 PNG…", ws.cancelExport, "取消复制");
+    else status.beginExport("正在编码…", ws.cancelExport);
     try {
-      const res = prepared
-        ? await prepared(signal)
-        : await ws.editor.exportImage(doc.source, state, { ...effectOptsOf(ws, opts), signal });
+      const encode = () => prepared ? prepared(signal)
+        : ws.editor.exportImage(doc.source, state, { ...effectOptsOf(ws, opts), signal });
+      const res = copying ? await copyPng(encode, signal) : await encode();
       signal.throwIfAborted();
+      if (copying) {
+        toast(`已复制 PNG（${res.width} × ${res.height}）`, { type: "ok" });
+        return res;
+      }
       const base = stripExt(baseName(doc.file?.name || "image")) || "image";
       const name = opts.filename || `${base}${opts.suffix ? `-${opts.suffix}` : ""}.${res.ext}`;
       download(res.blob, name);
@@ -1177,17 +1196,21 @@ export function createWorkspace(host) {
       return { ...res, name };
     } catch (err) {
       if (!signal.aborted && err.name !== "AbortError") {
-        toast("导出失败，" + (err.message || err), { type: "error" });
+        if (copying) {
+          controller.abort();
+          toast(err.name === "NotAllowedError" ? "浏览器未允许复制图片，可改用下载。" : "复制失败，" + (err.message || err), { type: "error" });
+        } else toast("导出失败，" + (err.message || err), { type: "error" });
       }
       return null;
     } finally {
       // 取消后可立即导出另一张，旧编码结束不能撤掉新任务的进度条。
       if (exporting?.signal === signal) {
         exporting = null;
+        copyBtn.disabled = false;
         status.endExport();
       }
     }
-  };
+  }
 
   // ---------- 输入 ----------
   const pick = () => input.click();

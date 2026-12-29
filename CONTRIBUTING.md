@@ -48,6 +48,7 @@ npm run preview -- --port 5261 --strictPort
 
 ```sh
 npm run check:studio -- 5261
+npm run check:clipboard -- 5261
 npm run check:startup -- 5261
 npm run check:storage -- 5261
 npm run check:export -- 5261
@@ -63,6 +64,7 @@ npm run memcheck -- 5261 --rounds 4
 浏览器测试依赖已锁定的 playwright-core 和本机 Chrome / Chromium。若浏览器安装在非标准目录，请将环境变量 `CHROME_PATH` 设为其可执行文件路径，也可执行 `npx playwright-core install chromium`。测试使用临时浏览器上下文与合成数据，不需要上传个人图片。
 
 - `check:studio`：真实下载、解码并检查 PNG 像素，覆盖打码、旋转、切图、历史和移动抽屉。还会在对比模式下模拟按键和拖动，检查两侧画布的绘制次数、退出后焦点与打码框。
+- `check:clipboard` 在页面中替换剪贴板写入接口，检查 PNG 像素、取消和权限拒绝。测试不会读写系统剪贴板。
 - `check:startup` 在生产构建下隔离离线缓存，检查首页脚本、按需创建的分区按钮及首次导入时的编辑模块加载。
 - `check:storage` 在隔离的浏览器环境验证 IndexedDB 存档、刷新恢复、暂停、删除和损坏数据恢复。
 - `check:codec` 核对实际 GIF、PNG、APNG、JPEG 下载像素及动画参数，并检查后台线程的释放、取消和兼容回退。

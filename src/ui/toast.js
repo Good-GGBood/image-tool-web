@@ -53,10 +53,10 @@ export function statusBar(host) {
 
   return {
     // 单图编码有自己的生命周期。其他工具的 done() 不能关掉它的取消入口。
-    beginExport(msg, onCancel) {
+    beginExport(msg, onCancel, cancelText = "取消导出") {
       task = { msg, cancel: onCancel };
       cancel.disabled = false;
-      cancel.textContent = "取消导出";
+      cancel.textContent = cancelText;
       update();
     },
     endExport() {

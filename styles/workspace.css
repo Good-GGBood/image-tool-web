@@ -357,14 +357,15 @@ kbd {
 .compare-btn:not(.is-on) { color: var(--ink); }
 .compare-btn:not(.is-on):hover { background: var(--panel-2); color: var(--accent); }
 .status-line { container: status / inline-size; }
-@container status (max-width: 540px) {
+.sb-copy { gap: 5px; }
+@container status (max-width: 620px) {
   .sb-item:nth-child(2), .sb-item:nth-child(3) { display: none; }
 }
-@container status (max-width: 340px) {
-  .sb-item span, .compare-btn svg { display: none; }
+@container status (max-width: 400px) {
+  .sb-item span, .compare-btn svg, .sb-copy svg { display: none; }
   .sb-btn { padding-inline: 5px; }
 }
-@container status (max-width: 260px) {
+@container status (max-width: 300px) {
   .sb-item { display: none; }
 }
 .batch-list { grid-template-columns: minmax(0, 1fr); }

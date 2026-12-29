@@ -13,6 +13,7 @@
     "sweep": "node scripts/sweep.mjs",
     "check:all": "node scripts/check-all.mjs",
     "check:studio": "node scripts/studio-check.mjs",
+    "check:clipboard": "node scripts/clipboard-check.mjs",
     "check:storage": "node scripts/storage-check.mjs",
     "check:export": "node scripts/export-check.mjs",
     "check:offline": "node scripts/offline-check.mjs",
