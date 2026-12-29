@@ -68,7 +68,7 @@ export function exportJob(ws, { title, minDocs = 1, maxDocs = Infinity, valid, e
   const off = ["load", "docs", "select"].map(event => ws.on(event, cancel));
   sync();
   return {
-    button, progress,
+    button, progress, cancel,
     dispose() {
       disposed = true;
       off.forEach(unsubscribe => unsubscribe());

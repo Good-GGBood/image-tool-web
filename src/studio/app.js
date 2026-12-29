@@ -630,9 +630,9 @@ function boot() {
     // await 期间用户又点了别的工具：这次的结果丢掉，别覆盖新的
     if (my !== seq) return;
 
+    ws.warnIfOriginal(ORIGINAL_INPUT.has(cmd));
     const def = factory(ws);
     const built = def.build();
-    ws.warnIfOriginal(ORIGINAL_INPUT.has(cmd));
     ws.setPanel(def.title, def.desc, ...built.nodes);
     ws.setToolLabel(def.title);
     ws.setStepLabel?.(def.title);

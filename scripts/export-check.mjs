@@ -27,6 +27,23 @@ function pngEntries(zip) {
   assert.equal(zip.readUInt32LE(p), 0x02014b50);
   return entries;
 }
+async function pngPixel(zip, index, center = false) {
+  let pos = 0;
+  for (let i = 0; i <= index; i++) {
+    const start = pos + 30 + zip.readUInt16LE(pos + 26) + zip.readUInt16LE(pos + 28);
+    pos = start + zip.readUInt32LE(pos + 18);
+    if (i !== index) continue;
+    return page.evaluate(async ({ bytes, center }) => {
+      const bitmap = await createImageBitmap(new Blob([new Uint8Array(bytes)]));
+      const { width, height } = bitmap;
+      const ctx = new OffscreenCanvas(width, height).getContext("2d");
+      ctx.drawImage(bitmap, 0, 0);
+      bitmap.close();
+      return [...ctx.getImageData(center ? width >> 1 : 0, center ? height >> 1 : 0, 1, 1).data];
+    }, { bytes: Array.from(zip.subarray(start, pos)), center });
+  }
+}
+
 async function download() {
   const pending = page.waitForEvent("download");
   await downloadButton.click();
@@ -226,20 +243,50 @@ try {
   await act("PNG");
   const inverted = await download();
   assert.deepEqual(pngEntries(inverted), [["first.png", 96, 60], ["second.png", 96, 60]]);
-  let at = 0;
   for (let i = 0; i < 2; i++) {
-    const start = at + 30 + inverted.readUInt16LE(at + 26);
-    at = start + inverted.readUInt32LE(at + 18);
-    const pixel = await page.evaluate(async bytes => {
-      const bitmap = await createImageBitmap(new Blob([new Uint8Array(bytes)]));
-      const ctx = new OffscreenCanvas(bitmap.width, bitmap.height).getContext("2d");
-      ctx.drawImage(bitmap, 0, 0);
-      bitmap.close();
-      return [...ctx.getImageData(0, 0, 1, 1).data];
-    }, Array.from(inverted.subarray(start, at)));
-    assert.deepEqual(pixel, [255, 218, 181, 255]);
+    assert.deepEqual(await pngPixel(inverted, i), [255, 218, 181, 255]);
   }
   console.log("只使用两点反相曲线也能套用，两个 ZIP 条目的像素均已核对");
+  // 第一张有反相曲线，第二张有纯黑遮挡和旋转。两张图的导出不能互相污染。
+  await page.locator(".doc-open").nth(1).click();
+  await tool("redact");
+  await act("纯黑遮挡");
+  const rect = await page.locator(".redact-layer").boundingBox();
+  await page.mouse.move(rect.x + rect.width * .22, rect.y + rect.height * .19);
+  await page.mouse.down();
+  await page.mouse.move(rect.x + rect.width * .78, rect.y + rect.height * .81, { steps: 3 });
+  await page.mouse.up();
+  await tool("crop");
+  await act("顺时针 90°");
+  await tool("batch");
+  await act("PNG");
+  const edited = side.getByText("各自编辑", { exact: true });
+  assert.equal(await edited.getAttribute("aria-pressed"), "true", "有打码时默认保留各自编辑");
+  const history = await page.locator(".sb-hist").textContent();
+  const outputs = await download();
+  assert.deepEqual(pngEntries(outputs), [["first.png", 96, 60], ["second.png", 60, 96]]);
+  assert.deepEqual(await pngPixel(outputs, 0), [255, 218, 181, 255]);
+  assert.deepEqual(await pngPixel(outputs, 1, true), [0, 0, 0, 255]);
+  await side.getByLabel("最大边长（像素）").fill("48");
+  const smaller = await download();
+  assert.deepEqual(pngEntries(smaller), [["first.png", 48, 30], ["second.png", 30, 48]]);
+  assert.deepEqual(await pngPixel(smaller, 1, true), [0, 0, 0, 255]);
+  await act("列表原图");
+  assert.ok(await page.locator(".mask-note").isVisible());
+  await side.getByLabel("最大边长（像素）").fill("");
+  const originals = await download();
+  assert.deepEqual(pngEntries(originals), [["first.png", 96, 60], ["second.png", 96, 60]]);
+  assert.deepEqual(await pngPixel(originals, 0), [0, 37, 74, 255]);
+  assert.notDeepEqual(await pngPixel(originals, 1, true), [0, 0, 0, 255]);
+  await edited.click();
+  assert.ok(await page.locator(".mask-note").isHidden());
+  assert.equal(await page.locator(".doc-row.is-active .doc-name").textContent(), "second.png");
+  assert.equal(await page.locator(".sb-hist").textContent(), history);
+  await page.locator(".doc-open").first().click();
+  await act("PNG");
+  const switched = await download();
+  assert.deepEqual(await pngPixel(switched, 1, true), [0, 0, 0, 255]);
+  console.log("批量 ZIP 分别保留两图的曲线、遮挡和旋转，切图、长边限制与原图模式均通过");
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();

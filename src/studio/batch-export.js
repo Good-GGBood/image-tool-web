@@ -7,6 +7,7 @@ import { createZip, zipNames } from "../core/zip.js";
 import { el } from "../ui/dom.js";
 import { field, group, hint } from "./controls.js";
 import { exportJob } from "./export-job.js";
+import { batchSource } from "./batch-source.js";
 import { effectOptsOf } from "./workspace.js";
 
 export function batchExport(ws, { opts, target, canApply }) {
@@ -45,7 +46,9 @@ export function batchExport(ws, { opts, target, canApply }) {
     async execute({ docs, signal, update }) {
       const { format, quality, target: targetBytes } = opts;
       const nameOf = numbering();
-      const state = apply ? structuredClone(ws.state) : { resize: edge.value ? { maxEdge: edge.valueAsNumber } : null };
+      const perImage = !apply && opts.edited;
+      const maxEdge = edge.value ? edge.valueAsNumber : 0;
+      const state = apply ? structuredClone(ws.state) : { resize: maxEdge ? { maxEdge } : null };
       const params = { format, quality, targetBytes };
       const entries = [];
       let missed = 0;
@@ -53,7 +56,9 @@ export function batchExport(ws, { opts, target, canApply }) {
       for (const [i, doc] of docs.entries()) {
         signal.throwIfAborted();
         update("正在处理 " + doc.file.name, "取消处理（" + (i + 1) + " / " + docs.length + "）");
-        const res = await exportImage(doc.source, stateFor(doc, state), { ...effects, signal });
+        const input = perImage ? batchSource(ws, doc, maxEdge) : { state: stateFor(doc, state) };
+        const paramsForDoc = input.edits ? effectOptsOf(input.edits, params) : effects;
+        const res = await exportImage(doc.source, input.state, { ...paramsForDoc, signal });
         signal.throwIfAborted();
         if (!res.reached) missed++;
         entries.push({ name: nameOf(doc.file.name, i) + "." + res.ext, blob: res.blob });

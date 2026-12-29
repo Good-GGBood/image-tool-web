@@ -12,6 +12,7 @@ import { makeCanvas, ctx2d, encodeCanvas, supportsFormat, EXT } from "../../core
 import { fitPreview, paintCheckerboard } from "../../core/transform.js";
 import { exportJob } from "../export-job.js";
 import { batchExport } from "../batch-export.js";
+import { maskCount } from "../batch-source.js";
 import {
   field, group, chips, seg, slider, formatSeg, statRow, hint, targetSizeControl,
 } from "../controls.js";
@@ -442,9 +443,19 @@ export function topdfPanel(ws) {
 export function batchPanel(ws) {
   return {
     title: "批量",
-    desc: "统一转格式、限制体积或等比缩小原图，按列表顺序打包。不会套用单图编辑。",
+    desc: "按列表顺序导出 ZIP，可统一设置图片格式、体积上限和最大边长。",
     build() {
-      const opts = { format: "webp", quality: 0.8, target: null };
+      const opts = { format: "webp", quality: 0.8, target: null, edited: maskCount(ws) > 0 };
+      let sourceChosen = false;
+      const sourceHint = hint("");
+      const source = seg([[false, "列表原图"], [true, "各自编辑"]], opts.edited, edited => {
+        sourceChosen = true;
+        if (opts.edited === edited) return;
+        batch.cancel();
+        opts.edited = edited;
+        refresh();
+      });
+      source.setAttribute("aria-label", "批量图片来源");
       const info = el("div.stats");
       const fmtSeg = formatSeg(IMG_FORMATS, opts.format, (f) => {
         opts.format = f;
@@ -460,25 +471,37 @@ export function batchPanel(ws) {
 
       function refresh() {
         const total = ws.docs.reduce((s, d) => s + d.file.size, 0);
+        const masked = maskCount(ws);
+        if (masked && !opts.edited && !sourceChosen) {
+          opts.edited = true;
+          source.set(true);
+        }
+        ws.warnIfOriginal(!opts.edited, "「列表原图」会导出打码前的图片。需要保留遮挡时，请选择「各自编辑」。");
+        sourceHint.textContent = opts.edited
+          ? "保留每张图各自的裁剪、打码、调色等单图编辑。未编辑的图按原图处理。"
+          : "忽略画布编辑，包括裁剪和打码。仅使用原文件。";
         info.replaceChildren(
           statRow("张数", `${ws.docs.length} 张`),
           statRow("原始总体积", formatBytes(total)),
+          ...(masked ? [statRow("含打码框", masked + " 张")] : []),
         );
       }
 
       const batch = batchExport(ws, { opts, target });
       const offDocs = ws.on("docs", refresh);
       const offLoad = ws.on("load", refresh);
+      const offSelect = ws.on("select", refresh);
       refresh();
 
       return {
         nodes: [
+          group("图片来源", source, sourceHint),
           group("输出格式", fmtSeg, qualityField),
           group("目标体积", field("每张上限", target.input), target.note),
           batch.settings,
           group("待处理", info, batch.progress, batch.button),
         ],
-        dispose() { batch.dispose(); offDocs(); offLoad(); },
+        dispose() { batch.dispose(); offDocs(); offLoad(); offSelect(); },
       };
     },
   };

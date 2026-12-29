@@ -63,8 +63,8 @@ export function createWorkspace(host) {
   const sideTitle = el("h2.side-title", { text: "开始" });
   const sideDescription = el("p.side-desc", { text: "选一张图片开始。" });
   const close = iconButton("close", "关闭工具，回到工作台", () => emit("tool", "start"));
-  const maskNote = el("p.mask-note", { role: "note", hidden: true,
-    text: "列表中有打码图片。此工具会读取原图，请先从打码面板下载并用成品替换原图。" });
+  const originalWarning = "列表中有打码图片。此工具会读取原图，请先从打码面板下载并用成品替换原图。";
+  const maskNote = el("p.mask-note", { role: "note", hidden: true, text: originalWarning });
   side.append(el("div.side-heading", {}, sideTitle, close), maskNote, sideDescription, panel);
   let readsOriginal = false;
   function syncMaskNote() {
@@ -132,8 +132,9 @@ export function createWorkspace(host) {
       };
     },
     emit,
-    warnIfOriginal(on) {
+    warnIfOriginal(on, message = originalWarning) {
       readsOriginal = on;
+      maskNote.textContent = message;
       syncMaskNote();
     },
     setPanel(title, desc, ...nodes) {
