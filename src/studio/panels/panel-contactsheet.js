@@ -9,6 +9,7 @@
 //
 // 它比别的多图工具多一件事：**写字**。所以它有字号、有编号、有多页。
 
+import { withPrintDpi } from "../../core/print-dpi.js";
 import { createPdfBlob } from "../../core/pdf.js";
 import { createZip } from "../../core/zip.js";
 import { pagePicker } from "../page-picker.js";
@@ -291,7 +292,7 @@ export function contactSheetPanel(ws) {
                 if (pdf) pages.push({ jpeg: blob, width: w, height: h });
                 else {
                   const ext = format === "jpeg" ? "jpg" : "png";
-                  pages.push({ name: `${base}-${serial(i)}-p${serial(index)}.${ext}`, blob });
+                  pages.push({ name: `${base}-${serial(i)}-p${serial(index)}.${ext}`, blob: await withPrintDpi(blob, settings.dpi) });
                 }
               }
               if (!pdf) update("正在打包…", "取消打包");
@@ -301,7 +302,7 @@ export function contactSheetPanel(ws) {
             }
             const index = page;
             paintSheet(ctx, plan.pages[index], plan, settings, paint);
-            const blob = await encodeCanvas(canvas, { format, quality });
+            const blob = await withPrintDpi(await encodeCanvas(canvas, { format, quality }), settings.dpi);
             const suffix = plan.pageCount > 1 ? "-" + (index + 1) : "";
             return {
               blob, name: base + suffix + (format === "jpeg" ? ".jpg" : ".png"),

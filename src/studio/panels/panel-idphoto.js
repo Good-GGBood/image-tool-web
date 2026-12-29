@@ -13,17 +13,19 @@ import {
   MAX_GAP,
   MAX_MARGIN,
   DEFAULT,
-  normalize,
   sizeOf,
   paperOf,
   photoPixels,
   sheetLayout,
   coverRect,
 } from "../../core/idphoto.js";
-import { field, group, chips, seg, slider, formatSeg, primaryBtn, ghostBtn, statRow, hint } from "../controls.js";
-import { currentCanvas, download } from "../workspace.js";
+import { field, group, chips, seg, slider, formatSeg, ghostBtn, statRow, hint } from "../controls.js";
+import { currentCanvas } from "../workspace.js";
+import { exportJob } from "../export-job.js";
+import { withPrintDpi } from "../../core/print-dpi.js";
+import { createPdfBlob } from "../../core/pdf.js";
 
-const FORMATS = ["jpeg", "png"];
+const FORMATS = ["jpeg", "png", "pdf"];
 const PREVIEW_EDGE = 1400;
 const GUIDES = [
   ["on", "画参考线"],
@@ -38,13 +40,23 @@ const GUIDES = [
 export function idphotoPanel(ws) {
   return {
     title: "证件照排版",
-    desc: "把这张照片按一寸、二寸这些标准尺寸裁好，重复排满一张 5 寸 / 6 寸相纸：拿出去冲印一次，回来自己剪。",
+    desc: "按毫米尺寸裁好照片，下载单张或排满一张相纸。可保存 JPG、PNG 或按纸张大小生成 PDF。",
     build() {
       const opts = { ...DEFAULT, format: "jpeg", quality: 0.92 };
       const stats = el("div.stats");
 
+      let single = false;
+      let preview = null;
+      function plan() {
+        const layout = sheetLayout(opts);
+        if (!single) return layout;
+        const { width, height } = layout.photo;
+        return { width, height, photo: layout.photo, cells: [{ x: 0, y: 0, width, height }], count: 1 };
+      }
+
       const markCustom = () => {
-        drawSheet();
+        job.cancel();
+        paperGroup.hidden = layoutGroup.hidden = single;
         ws.render();
         syncInfo();
       };
@@ -86,26 +98,50 @@ export function idphotoPanel(ws) {
         onInput: (v) => { opts.anchor = v; markCustom(); },
       });
 
-      const guideSeg = seg(GUIDES, "on", (k) => { opts.guides = k === "on"; drawSheet(); });
+      const anchorX = slider({
+        min: 0, max: 100, step: 1, value: opts.anchorX,
+        format: v => v === 0 ? "靠左" : v === 100 ? "靠右" : v === 50 ? "居中" : v + "%",
+        onInput: v => { opts.anchorX = v; markCustom(); },
+      });
+      const scope = seg([[false, "整张相纸"], [true, "单张照片"]], false, value => {
+        single = value;
+        markCustom();
+      });
+      const guideSeg = seg(GUIDES, "on", k => { opts.guides = k === "on"; ws.render(); });
 
       const q = slider({
         min: 60, max: 95, value: 92,
         format: (v) => `${v}%`,
-        onInput: (v) => { opts.quality = v / 100; },
+        onInput: (v) => { opts.quality = v / 100; job.cancel(); },
       });
       const qualityField = field("质量", q.input, q.out);
 
       const fmtSeg = formatSeg(FORMATS, opts.format, (f) => {
         opts.format = f;
+        job.cancel();
         qualityField.hidden = f === "png";
       });
+
+      // 取景基于成片尺寸，缩略图取整不会改变下载时的裁切位置。
+      function drawPhotos(ctx, image, layout) {
+        const size = outputSize(ws.state);
+        const src = coverRect(size.width, size.height, layout.photo.width, layout.photo.height, opts.anchor, opts.anchorX);
+        const x = image.width / size.width, y = image.height / size.height;
+        ctx.fillStyle = "#fff";
+        ctx.fillRect(0, 0, layout.width, layout.height);
+        ctx.imageSmoothingQuality = "high";
+        for (const cell of layout.cells) {
+          ctx.drawImage(image, src.sx * x, src.sy * y, src.sw * x, src.sh * y,
+            cell.x, cell.y, cell.width, cell.height);
+        }
+      }
 
       function drawSheet() {
         ws.drawCustom = () => {
           const c = ws.canvas;
           const boxW = Math.max(60, (ws.stage?.clientWidth ?? 320) - 48);
           const boxH = Math.max(60, (ws.stage?.clientHeight ?? 320) - 48);
-          const layout = sheetLayout(opts);
+          const layout = plan();
           const k = Math.min(1, boxW / layout.width, boxH / layout.height);
 
           c.width = Math.max(1, Math.round(layout.width * k));
@@ -114,32 +150,11 @@ export function idphotoPanel(ws) {
           c.style.height = `${c.height}px`;
 
           const ctx = c.getContext("2d");
-          ctx.clearRect(0, 0, c.width, c.height);
-
-          // 相纸是白的：冲印出来就是白纸，预览也该是白的，别跟深色底混在一起看不出边界
-          ctx.fillStyle = "#ffffff";
-          ctx.fillRect(0, 0, c.width, c.height);
-
-          if (ws.doc) {
-            const out = currentCanvas(ws, PREVIEW_EDGE);
-            const src = coverRect(out.width, out.height, layout.photo.width, layout.photo.height, opts.anchor);
-            const smooth = ctx.imageSmoothingQuality;
-            ctx.imageSmoothingQuality = "high";
-            for (const cell of layout.cells) {
-              ctx.drawImage(
-                out,
-                src.sx, src.sy, src.sw, src.sh,
-                cell.x * k, cell.y * k, cell.width * k, cell.height * k,
-              );
-            }
-            ctx.imageSmoothingQuality = smooth;
-          } else {
-            ctx.fillStyle = "#8a93a6";
-            ctx.font = "600 13px system-ui, sans-serif";
-            ctx.textAlign = "center";
-            ctx.textBaseline = "middle";
-            ctx.fillText("先选一张图", c.width / 2, c.height / 2);
-          }
+          preview ??= currentCanvas(ws, PREVIEW_EDGE);
+          ctx.save();
+          ctx.scale(c.width / layout.width, c.height / layout.height);
+          drawPhotos(ctx, preview, layout);
+          ctx.restore();
 
           // 参考线：剪的时候对着线走，不然手一抖就歪
           if (opts.guides) {
@@ -171,13 +186,13 @@ export function idphotoPanel(ws) {
       }
 
       function syncInfo() {
-        const layout = sheetLayout(opts);
+        const layout = plan();
         const s = sizeOf(opts);
         const p = paperOf(opts);
         const rows = [
-          statRow("排布", `${layout.perRow} 列 × ${layout.perCol} 行 = ${layout.count} 张`),
+          statRow("排布", single ? "单张照片" : `${layout.perRow} 列 × ${layout.perCol} 行 = ${layout.count} 张`),
           statRow("单张", `${s.w} × ${s.h} mm · ${layout.photo.width} × ${layout.photo.height} px`),
-          statRow("相纸", `${p.label} ${p.w} × ${p.h} mm · ${layout.width} × ${layout.height} px`),
+          ...(single ? [] : [statRow("相纸", `${p.label} ${p.w} × ${p.h} mm · ${layout.width} × ${layout.height} px`)]),
         ];
         if (ws.doc) {
           const need = photoPixels(opts);
@@ -197,33 +212,49 @@ export function idphotoPanel(ws) {
         stats.replaceChildren(...rows);
       }
 
-      const saveBtn = primaryBtn("按相纸导出", async () => {
-        if (!ws.doc) { ws.toast("先选一张图片", { type: "error" }); return; }
-        const layout = sheetLayout(opts);
-        ws.status.show(`正在排 ${layout.count} 张…`);
-        try {
-          const out = currentCanvas(ws);
-          const src = coverRect(out.width, out.height, layout.photo.width, layout.photo.height, opts.anchor);
-          const sheet = makeCanvas(layout.width, layout.height);
-          const ctx = ctx2d(sheet);
-          ctx.fillStyle = "#ffffff";
-          ctx.fillRect(0, 0, layout.width, layout.height);
-          ctx.imageSmoothingQuality = "high";
-          for (const cell of layout.cells) {
-            ctx.drawImage(out, src.sx, src.sy, src.sw, src.sh, cell.x, cell.y, cell.width, cell.height);
-          }
-          const blob = await encodeCanvas(sheet, { format: opts.format, quality: opts.quality });
+      const job = exportJob(ws, {
+        title: () => single ? "导出单张照片" : "按相纸导出",
+        async execute({ signal, update }) {
+          const layout = plan();
+          const { width, height } = layout;
           const base = stripExt(baseName(ws.doc.file.name)) || "photo";
-          const label = SIZES.find((x) => x.key === opts.size)?.label ?? "id";
-          download(blob, `${base}-${label}-${layout.perRow}x${layout.perCol}.${EXT[opts.format] ?? "jpg"}`);
-          ws.status.done(`已导出 ${layout.width} × ${layout.height} · ${formatBytes(blob.size)}`);
-        } catch (err) {
-          ws.status.error(String(err.message || err));
-        }
+          const label = sizeOf(opts).label;
+          const sheet = single ? sizeOf(opts) : paperOf(opts);
+          const { format, quality, dpi } = opts;
+          const pdf = format === "pdf";
+          const tag = single ? "单张" : layout.perRow + "x" + layout.perCol;
+          const name = base + "-" + label + "-" + tag + "." + (pdf ? "pdf" : EXT[format]);
+          update("正在排版 " + layout.count + " 张…");
+          const canvas = makeCanvas(width, height);
+          let encoded;
+          try {
+            const full = currentCanvas(ws);
+            try {
+              drawPhotos(ctx2d(canvas), full, layout);
+            } finally {
+              full.width = full.height = 0;
+            }
+            encoded = await encodeCanvas(canvas, { format: pdf ? "jpeg" : format, quality });
+          } finally {
+            canvas.width = canvas.height = 0;
+          }
+          signal.throwIfAborted();
+          const blob = pdf
+            ? createPdfBlob([{ jpeg: encoded, width, height }], { sheet, title: base })
+            : await withPrintDpi(encoded, dpi);
+          const note = `已导出 ${sheet.w} × ${sheet.h} mm · ${dpi} DPI · ${formatBytes(blob.size)}`;
+          return { blob, name, note };
+        },
       });
 
       const resetBtn = ghostBtn("回到默认", () => {
-        Object.assign(opts, DEFAULT, { format: opts.format, quality: opts.quality });
+        Object.assign(opts, DEFAULT, { format: "jpeg", quality: 0.92 });
+        single = false;
+        scope.set(false);
+        fmtSeg.set(opts.format);
+        qualityField.hidden = false;
+        q.set(92);
+        anchorX.set(DEFAULT.anchorX);
         sizeBox.set(DEFAULT.size);
         paperBox.set(DEFAULT.paper);
         dpi.set(DEFAULT.dpi);
@@ -234,32 +265,38 @@ export function idphotoPanel(ws) {
         markCustom();
       });
 
-      const redraw = () => { drawSheet(); ws.render(); syncInfo(); };
-      const offLoad = ws.on("load", redraw);
-      const offSelect = ws.on("select", redraw);
-      const offHistory = ws.on("history", redraw);
-
-      qualityField.hidden = opts.format === "png";
+      const paperGroup = group("相纸", paperBox);
+      const layoutGroup = group("排布", field("间距", gap.input, gap.out), field("页边", margin.input, margin.out));
+      function releasePreview() {
+        if (preview) preview.width = preview.height = 0;
+        preview = null;
+      }
+      const offHistory = ws.on("history", change => {
+        if (!change.switchedDoc) return;
+        releasePreview();
+        markCustom();
+      });
       drawSheet();
-      ws.render();
-      syncInfo();
+      markCustom();
 
       return {
+        keepOnDocChange: true,
         nodes: [
-          group("证件尺寸", sizeBox, hint("一寸 25×35、二寸 35×49；护照与大一寸同尺寸但用途不同，这里按同一个裁法。")),
-          group("相纸", paperBox),
+          group("导出范围", scope),
+          group("证件尺寸", sizeBox, hint("按下方毫米数核对需要的规格，预设仅供排版。")),
+          paperGroup,
           group("冲印分辨率", field("DPI", dpi.input, dpi.out),
-            hint("冲印店一般按 300dpi 收，人像特写要 600dpi。改了 DPI，张数会跟着变。")),
-          group("排布", field("间距", gap.input, gap.out), field("页边", margin.input, margin.out)),
-          group("取景", field("头顶余地", anchor.input, anchor.out),
-            hint("只影响从原图里取哪一块：偏上取头顶多一点，偏下取肩膀多一点。")),
-          group("参考线", guideSeg),
+            hint("图片写入打印分辨率，PDF 使用实际页面尺寸。打印时请选择实际大小。")),
+          layoutGroup,
+          group("取景", field("左右取景", anchorX.input, anchorX.out), field("头顶余地", anchor.input, anchor.out),
+            hint("横图可调整左右位置，较高的竖图可调整上下位置。")),
+          group("参考线", guideSeg, hint("只用于预览，不会写入文件。")),
           group("输出格式", fmtSeg, qualityField),
-          group("结果", stats, saveBtn, resetBtn),
+          group("结果", stats, resetBtn, job.progress, job.button),
         ],
         dispose() {
-          offLoad();
-          offSelect();
+          job.dispose();
+          releasePreview();
           offHistory();
           ws.drawCustom = null;
           ws.render();

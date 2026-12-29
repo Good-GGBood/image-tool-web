@@ -31,6 +31,7 @@ export const DEFAULT = {
   dpi: 300,
   gap: 2,
   margin: 3,
+  anchorX: 50,
   anchor: 42, // 头顶留多少余地（%）：取 42 是因为证件照下巴以上要占大头
   guides: true,
 };
@@ -65,6 +66,7 @@ export function normalize(opts) {
     dpi: Math.round(clamp(num(o.dpi, DEFAULT.dpi), MIN_DPI, MAX_DPI)),
     gap: Math.round(clamp(num(o.gap, DEFAULT.gap), 0, MAX_GAP) * 10) / 10,
     margin: Math.round(clamp(num(o.margin, DEFAULT.margin), 0, MAX_MARGIN) * 10) / 10,
+    anchorX: Math.round(clamp(num(o.anchorX, DEFAULT.anchorX), 0, 100)),
     anchor: Math.round(clamp(num(o.anchor, DEFAULT.anchor), 0, 100)),
     guides: o.guides === undefined ? DEFAULT.guides : Boolean(o.guides),
   };
@@ -106,8 +108,9 @@ export function sheetLayout(opts) {
   const o = normalize(opts);
   const photo = photoPixels(o);
   const sheet = sheetPixels(o);
-  const gap = mmToPx(o.gap, o.dpi);
-  const margin = mmToPx(o.margin, o.dpi);
+  // 图像边长至少 1 像素，留白和间距允许真正为零。
+  const gap = o.gap === 0 ? 0 : mmToPx(o.gap, o.dpi);
+  const margin = o.margin === 0 ? 0 : mmToPx(o.margin, o.dpi);
 
   // 可用宽度里能塞下几张：n 张要 n*w + (n-1)*gap，加一个 gap 是为了让 (n-1)*gap 变成 n*gap 的直接整除
   const room = (total) => Math.max(1, Math.floor((total - 2 * margin + gap) / (photo.width + gap)));
@@ -159,7 +162,7 @@ export function sheetLayout(opts) {
  * 证件照的取景习惯是头顶留一点、下巴以上占大头，所以默认取 42（偏上）。
  * @returns {{sx:number, sy:number, sw:number, sh:number}}
  */
-export function coverRect(sourceWidth, sourceHeight, targetWidth, targetHeight, anchor = 50) {
+export function coverRect(sourceWidth, sourceHeight, targetWidth, targetHeight, anchor = 50, anchorX = 50) {
   const sw = Math.max(1, Math.floor(num(sourceWidth, 1)));
   const sh = Math.max(1, Math.floor(num(sourceHeight, 1)));
   const tw = Math.max(1, num(targetWidth, 1));
@@ -169,7 +172,7 @@ export function coverRect(sourceWidth, sourceHeight, targetWidth, targetHeight, 
   // 目标更「瘦」就按高对齐、裁左右；更「扁」就按宽对齐、裁上下
   if (tw / th <= sw / sh) {
     const takeW = Math.max(1, Math.round((sh * tw) / th));
-    const sx = Math.round((sw - takeW) / 2);
+    const sx = Math.round((sw - takeW) * clamp(num(anchorX, 50), 0, 100) / 100);
     return { sx: clamp(sx, 0, sw - takeW), sy: 0, sw: Math.min(takeW, sw), sh };
   }
   const takeH = Math.max(1, Math.round((sw * th) / tw));

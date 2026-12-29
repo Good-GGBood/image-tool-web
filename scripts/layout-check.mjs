@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { launchBrowser, studioUrl } from "./browser.mjs";
+import { checkDensity, checkPrint } from "./print-check.mjs";
 import { checkIcons } from "./icon-check.mjs";
 import { zipEntries } from "./zip-entries.mjs";
 
@@ -304,12 +305,14 @@ try {
   const packed = zipEntries(await save(sheet, "frame-0-sheet.zip"));
   assert.deepEqual(packed.map(e => e.name), ["frame-0-sheet-001-p002.png", "frame-0-sheet-002-p001.png"]);
   assert.deepEqual(packed[0].data, image);
+  packed.forEach(e => checkDensity(e.data, 72));
   assert.notDeepEqual(packed[1].data, image);
   await button("JPG").click();
   await pages.fill("2");
   const jpgSheet = zipEntries(await save(sheet, "frame-0-sheet.zip"));
   assert.deepEqual(jpgSheet.map(e => e.name), ["frame-0-sheet-001-p002.jpg"]);
   assert.equal(jpgSheet[0].data.toString("hex", 0, 3), "ffd8ff");
+  checkDensity(jpgSheet[0].data, 72);
   await button("PDF").click();
   checkPdf(await save(sheet, "frame-0-sheet.pdf"), [portrait], [[595, 842]]);
   await pages.fill("");
@@ -371,6 +374,7 @@ try {
   assert.ok(await side.getByLabel("中缝").isHidden());
   await button("PNG").click();
   const front = await save("导出印张", "red-1正.png");
+  checkDensity(front, 72);
   const [pixel] = await sampleImage(front, [[630, 295]]);
   assert.deepEqual(pixel, [255, 0, 0, 255]);
   console.log("装订印张按 A4 横向输出正反两面，双面模式用满纸张可用宽度");
@@ -608,6 +612,7 @@ try {
   assert.deepEqual([wideAtlas.readUInt32BE(16), wideAtlas.readUInt32BE(20)], [16384, 64]);
   assert.deepEqual(await sampleImage(wideAtlas, [[16383, 32]]), [[0,128,0,255]]);
   console.log("超宽雪碧图拦截、按建议缩小和最右像素通过");
+  await checkPrint({ page, side, load, docs, button, range, cancel, save, sampleImage, checkPdf, halves, red });
   await checkIcons({ page, side, load, docs, button, range, cancel, save, sampleImage, red, blue });
   assert.deepEqual(errors, []);
 } finally {

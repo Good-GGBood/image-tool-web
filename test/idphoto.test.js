@@ -83,6 +83,13 @@ test("6 寸相纸按一寸 300dpi 排满：3 列 4 行共 12 张", () => {
   assert.equal(l.cells.length, 12);
 });
 
+test("紧挨着时不在照片之间留下单像素白线", () => {
+  const l = sheetLayout({ gap: 0, margin: 0 });
+  const [first, second] = l.cells;
+  assert.equal(first.x + first.width, second.x);
+  assert.equal(first.y + first.height, l.cells[l.perRow].y);
+});
+
 test("照片之间正好隔一个 gap，整块居中", () => {
   const l = sheetLayout({ size: "one", paper: "six", dpi: 300, gap: 2, margin: 3 });
   const gapPx = mmToPx(2, 300);
@@ -146,6 +153,11 @@ test("coverRect：源比目标更窄时裁上下，左右不动", () => {
   assert.equal(r.sw, 1000);
   assert.ok(r.sh < 3000);
   assert.ok(Math.abs(r.sy * 2 + r.sh - 3000) <= 1, "上下该均分");
+});
+
+test("横向取景支持靠左、居中、靠右和非法值限制", () => {
+  const left = anchorX => coverRect(500, 200, 100, 200, 50, anchorX).sx;
+  assert.deepEqual([-1, 0, 25, 50, 100, 999].map(left), [0, 0, 100, 200, 400, 400]);
 });
 
 test("coverRect 的 anchor 决定竖向着眼点：0 贴上、100 贴下、50 居中", () => {

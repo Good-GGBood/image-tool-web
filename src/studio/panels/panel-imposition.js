@@ -18,6 +18,7 @@ import {
   sheetSize,
   sideCount,
 } from "../../core/imposition.js";
+import { withPrintDpi } from "../../core/print-dpi.js";
 import { createPdfBlob } from "../../core/pdf.js";
 import { makeCanvas, ctx2d, encodeCanvas } from "../../core/encode.js";
 import { exportJob } from "../export-job.js";
@@ -373,7 +374,8 @@ export function impositionPanel(ws) {
             }
             const side = plan[Math.min(which, plan.length - 1)];
             drawPage(side);
-            const blob = await encodeCanvas(canvas, { format: "png", background: o.back });
+            const png = await encodeCanvas(canvas, { format: "png", background: o.back });
+            const blob = await withPrintDpi(png, o.dpi);
             const tag = side.sheet + (side.side === "front" ? "正" : "背");
             return { blob, name: base + "-" + tag + ".png", note: "已导出第 " + tag + " 面" };
           } finally {
