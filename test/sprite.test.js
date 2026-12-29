@@ -56,6 +56,35 @@ test("uniqueKeys：重名加序号，保序", () => {
   assert.deepEqual(uniqueKeys(["图标.png", "图.png"]), ["img1", "img2"]);
 });
 
+test("自动序号不能覆盖原有的数字后缀，类名前缀不能以数字开头", () => {
+  for (const names of [["a", "a", "a-2"], ["a-2", "A", "a", "a-3", "a"]]) {
+    const keys = uniqueKeys(names);
+    assert.equal(new Set(keys).size, names.length);
+  }
+  assert.equal(normalize({ prefix: "42%logo" }).prefix, "spr-42logo");
+});
+
+test("补齐 2 的幂时提前折行，手动指定列数也不会截掉末尾", () => {
+  const sizes = fitSizes(Array(5).fill({ width: 6, height: 1 }));
+  for (const columns of [0, 3]) {
+    const a = pack(sizes, { columns });
+    assert.equal(a.cols, columns || 2);
+    assert.equal(a.width, columns ? 8192 : 4096);
+    assert.ok(a.cells.every(c => c.x + c.w <= a.width && c.y + c.h <= a.height));
+  }
+  const tall = pack(Array(9).fill({ w: 10, h: 1024 }), { columns: 2 });
+  assert.equal(tall.height, 8192);
+  assert.equal(tall.cells[8].y, 4096);
+});
+
+test("2x 奇数间距保留半像素，CSS 和 JSON 的位置一致", () => {
+  const atlas = pack([{ w: 20, h: 20 }, { w: 20, h: 20 }], { gap: 1, pot: false });
+  const items = [{ key: "a" }, { key: "b" }];
+  assert.equal(atlas.cssWidth, 20.5);
+  assert.equal(manifest(items, atlas)[1].cssX, 10.5);
+  assert.match(cssText(items, atlas), /-10\.5px -0px \/ 20\.5px 10px/);
+});
+
 test("fitSizes：高度统一，宽度按比例，最小 1", () => {
   const got = fitSizes(
     [

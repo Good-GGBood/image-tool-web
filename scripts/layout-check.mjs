@@ -203,6 +203,49 @@ try {
   console.log("切图预览与 ZIP 四块的旋转、遮挡交界和原图切换通过");
 
   await page.keyboard.press("Control+k");
+  await page.locator(".fz-input").fill("sprite");
+  await page.locator('.fz-row[data-cmd="sprite"]').click();
+  const sprite = "导出 ZIP（图 + CSS + JSON）";
+  await range("每张多高", 48);
+  await range("图标间距", 1);
+  await button("紧贴内容").click();
+  await side.getByLabel("类名前缀").fill("42%test");
+  await side.getByText("预览 CSS", { exact: true }).click();
+  assert.equal(await button("各自编辑").getAttribute("aria-pressed"), "true");
+  await cancel(sprite);
+  const atlas = zipEntries(await save(sprite, "sprite.zip"));
+  assert.deepEqual(atlas.map(e => e.name), ["sprite@2x.png", "sprite.css", "sprite.json"]);
+  const [sheetPng, sheetCss, sheetJson] = atlas.map(e => e.data);
+  const manifest = JSON.parse(sheetJson);
+  assert.deepEqual(manifest.map(c => [c.key, c.w, c.h, c.cssX, c.cssY]), [
+    ["edited", 64, 96, 0, 0], ["blue", 48, 96, 32.5, 0], ["red", 192, 96, 0, 48.5],
+  ]);
+  assert.deepEqual([sheetPng.readUInt32BE(16), sheetPng.readUInt32BE(20)], [192, 193]);
+  assert.deepEqual(await sampleImage(sheetPng, [[32, 48], [64, 48], [96, 48], [96, 144]]),
+    [[0,0,0,255], [0,0,0,0], [0,0,255,255], [255,0,0,255]]);
+  assert.equal(await side.locator(".sprite-css").textContent(), sheetCss.toString());
+  assert.equal((await save("单独下载 CSS", "sprite.css")).toString(), sheetCss.toString());
+  const rules = await page.evaluate(css => {
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync(css);
+    return [...sheet.cssRules].map(rule => [rule.selectorText, rule.style.backgroundSize]);
+  }, sheetCss.toString());
+  assert.deepEqual(rules, manifest.map(c => [".spr-42test-" + c.key, "96px 96.5px"]));
+  await docs.nth(1).click();
+  assert.equal(await side.getByLabel("每张多高").inputValue(), "48");
+  await docs.first().click();
+  await button("列表原图").click();
+  const rawAtlas = zipEntries(await save(sprite, "sprite.zip"));
+  assert.equal(JSON.parse(rawAtlas[2].data)[0].w, 144);
+  assert.deepEqual(await sampleImage(rawAtlas[0].data, [[72, 48]]), [[255,0,0,255]]);
+  await page.keyboard.press("Control+k");
+  await page.locator(".fz-input").fill("compress");
+  await page.locator('.fz-row[data-cmd="compress"]').click();
+  await side.getByText("目标体积", { exact: true }).waitFor();
+  assert.deepEqual(await view(), editedView, "退出雪碧图后必须恢复单图预览");
+  console.log("雪碧图的旋转、打码、图层间距、CSS 半像素、JSON 清单和取消恢复通过");
+
+  await page.keyboard.press("Control+k");
   await page.locator(".fz-input").fill("contactsheet");
   await page.locator('.fz-row[data-cmd="contactsheet"]').click();
   await range("分辨率", 72);
@@ -555,6 +598,15 @@ try {
   const depthJpg = await save("导出这张图", "focus-depth.jpg");
   assert.equal(depthJpg.readUInt16BE(0), 0xffd8);
   console.log("景深线索图的半径、网格、16 × 16 读数及 PNG / JPG 文件名与内容通过");
+  await load("sprite", [await file("wide.png", 256, 1, "#008000")]);
+  await range("每张多高", 512);
+  await side.getByText(/画布超过 120 MP/).waitFor();
+  assert.ok(await button(sprite).isDisabled());
+  await button("单图高度改为 32 px").click();
+  const { data: wideAtlas } = zipEntries(await save(sprite, "sprite.zip"))[0];
+  assert.deepEqual([wideAtlas.readUInt32BE(16), wideAtlas.readUInt32BE(20)], [16384, 64]);
+  assert.deepEqual(await sampleImage(wideAtlas, [[16383, 32]]), [[0,128,0,255]]);
+  console.log("超宽雪碧图拦截、按建议缩小和最右像素通过");
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();

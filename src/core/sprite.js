@@ -22,13 +22,14 @@ export const DPRS = [
 const clampInt = (v, lo, hi) => Math.min(hi, Math.max(lo, Math.round(Number(v) || 0)));
 
 export function normalize(opts = {}) {
+  const prefix = String(opts.prefix ?? DEFAULT.prefix).replace(/[^a-zA-Z0-9_-]/g, "") || DEFAULT.prefix;
   return {
     maxHeight: clampInt(opts.maxHeight ?? DEFAULT.maxHeight, MIN_HEIGHT, MAX_HEIGHT),
     gap: clampInt(opts.gap ?? DEFAULT.gap, 0, MAX_GAP),
     columns: clampInt(opts.columns ?? DEFAULT.columns, 0, 16),
     dpr: opts.dpr === 1 ? 1 : 2,
     pot: opts.pot !== false,
-    prefix: String(opts.prefix ?? DEFAULT.prefix).replace(/[^a-zA-Z0-9_-]/g, "") || DEFAULT.prefix,
+    prefix: /^-?\d/.test(prefix) ? "spr-" + prefix : prefix,
   };
 }
 
@@ -44,12 +45,16 @@ export function keyOf(name, index = 0) {
 
 /** 重名加序号，保证每个类名唯一。 */
 export function uniqueKeys(names) {
-  const used = new Map();
+  const used = new Set();
+  const next = new Map();
   return names.map((name, i) => {
     const base = keyOf(name, i);
-    const n = (used.get(base) ?? 0) + 1;
-    used.set(base, n);
-    return n === 1 ? base : `${base}-${n}`;
+    let key = base;
+    let n = next.get(base) ?? 2;
+    while (used.has(key)) key = base + "-" + n++;
+    used.add(key);
+    next.set(base, n);
+    return key;
   });
 }
 
@@ -67,11 +72,11 @@ export function fitSizes(list, opts = {}) {
   });
 }
 
-/** 把边长补到下一个 2 的幂（已经有上限，不会无限涨）。 */
-export function nextPow2(n) {
+/** 默认限制为自动换行的目标边长。实际排版先算足需要的尺寸，再由面板校验像素预算。 */
+export function nextPow2(n, limit = MAX_SIDE) {
   let p = 1;
-  while (p < n && p < MAX_SIDE) p *= 2;
-  return Math.min(MAX_SIDE, Math.max(1, p));
+  while (p < n && p < limit) p *= 2;
+  return Math.min(limit, p);
 }
 
 /**
@@ -83,34 +88,29 @@ export function pack(sizes, opts = {}) {
   const o = normalize(opts);
   const n = sizes.length;
   if (!n) return { width: 0, height: 0, cells: [], rows: 0, cols: 0, fill: 0, cssWidth: 0, cssHeight: 0 };
-  const cols = o.columns || Math.max(1, Math.ceil(Math.sqrt(n)));
-  const rows = Math.ceil(n / cols);
-
+  const targetCols = o.columns || Math.ceil(Math.sqrt(n));
   const cells = [];
-  let maxW = 0;
-  let maxH = 0;
-  for (let i = 0; i < n; i += 1) {
-    const row = Math.floor(i / cols);
-    const col = i % cols;
-    let x = 0;
-    for (let k = 0; k < col; k += 1) {
-      const prev = cells[row * cols + k];
-      if (prev) x += prev.w + o.gap;
+  let x = 0, y = 0, rowHeight = 0;
+  let inRow = 0, rows = 1, cols = 0;
+  let maxW = 0, used = 0;
+  for (const { w, h } of sizes) {
+    // 自动排列允许提前折行。固定列数尊重用户选择，超宽图片也不能被画布截断。
+    if (inRow === targetCols || (!o.columns && inRow && x + w > MAX_SIDE)) {
+      x = 0;
+      y += rowHeight + o.gap;
+      inRow = rowHeight = 0;
+      rows++;
     }
-    let y = 0;
-    for (let r = 0; r < row; r += 1) {
-      const first = cells[r * cols];
-      y += (first?.h ?? 0) + o.gap;
-    }
-    const s = sizes[i];
-    cells.push({ x, y, w: s.w, h: s.h });
-    maxW = Math.max(maxW, x + s.w);
-    maxH = Math.max(maxH, y + s.h);
+    cells.push({ x, y, w, h });
+    maxW = Math.max(maxW, x + w);
+    rowHeight = Math.max(rowHeight, h);
+    cols = Math.max(cols, ++inRow);
+    x += w + o.gap;
+    used += w * h;
   }
-
-  const width = o.pot ? nextPow2(maxW) : maxW;
-  const height = o.pot ? nextPow2(maxH) : maxH;
-  const used = cells.reduce((sum, c) => sum + c.w * c.h, 0);
+  const maxH = y + rowHeight;
+  const width = o.pot ? nextPow2(maxW, Infinity) : maxW;
+  const height = o.pot ? nextPow2(maxH, Infinity) : maxH;
   return {
     width,
     height,
@@ -118,8 +118,8 @@ export function pack(sizes, opts = {}) {
     rows,
     cols,
     fill: width && height ? used / (width * height) : 0,
-    cssWidth: Math.max(1, Math.round(width / o.dpr)),
-    cssHeight: Math.max(1, Math.round(height / o.dpr)),
+    cssWidth: width / o.dpr,
+    cssHeight: height / o.dpr,
   };
 }
 
@@ -139,8 +139,8 @@ export function cssText(entries, atlas, opts = {}) {
   entries.forEach((e, i) => {
     const at = atlas.cells[i];
     if (!at) return;
-    const w = Math.round(at.w / o.dpr);
-    const h = Math.round(at.h / o.dpr);
+    const w = at.w / o.dpr;
+    const h = at.h / o.dpr;
     const x = at.x / o.dpr;
     const y = at.y / o.dpr;
     lines.push(
@@ -165,8 +165,8 @@ export function manifest(entries, atlas, opts = {}) {
       h: at.h,
       cssX: at.x / o.dpr,
       cssY: at.y / o.dpr,
-      cssW: Math.round(at.w / o.dpr),
-      cssH: Math.round(at.h / o.dpr),
+      cssW: at.w / o.dpr,
+      cssH: at.h / o.dpr,
     };
   });
 }

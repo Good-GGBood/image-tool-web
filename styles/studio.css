@@ -411,6 +411,15 @@
   background: var(--bg-2);
 }
 
+.sprite-css {
+  margin: 8px 0;
+  max-height: 13em;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
+
 /* 多选 chip 按分组堆起来 */
 .chip-stack { display: flex; flex-direction: column; gap: 5px; }
 
