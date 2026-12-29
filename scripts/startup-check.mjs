@@ -49,6 +49,41 @@ try {
   assert.equal((await modules()).filter(isEffects).length, 2);
   assert.deepEqual(errors, []);
   console.log("首页按需加载和重复导入通过");
+
+  const side = page.locator(".side");
+  const tool = async cmd => {
+    await page.keyboard.press("Control+k");
+    await page.locator(".fz-input").fill(cmd);
+    await page.locator('.fz-row[data-cmd="' + cmd + '"]').click();
+  };
+  await tool("watermark");
+  const mark = side.locator('input[type="text"]').first();
+  await mark.fill("重试保留的编辑");
+  await mark.blur();
+  // 面板已创建裁剪框和订阅，模拟将内容插入 DOM 时发生一次异常。
+  await page.evaluate(() => {
+    const replace = Element.prototype.replaceChildren;
+    Element.prototype.replaceChildren = function (...args) {
+      if (this.matches(".side-body") && document.querySelector(".side-title").textContent === "裁剪") {
+        Element.prototype.replaceChildren = replace;
+        throw new Error("测试面板初始化中断");
+      }
+      return replace.apply(this, args);
+    };
+  });
+  await tool("crop");
+  await side.getByRole("alert").filter({ hasText: "测试面板初始化中断" }).waitFor();
+  assert.ok(await page.locator(".crop-layer").isHidden());
+  assert.equal(await docs.count(), 2);
+  await side.getByRole("button", { name: "重试打开" }).click();
+  await page.locator(".crop-layer").waitFor();
+  assert.equal(await side.getByRole("alert").count(), 0);
+  await tool("watermark");
+  assert.equal(await mark.inputValue(), "重试保留的编辑");
+  await page.locator('[aria-label="撤销"]').click();
+  assert.equal(await mark.inputValue(), "");
+  assert.deepEqual(errors, []);
+  console.log("面板初始化失败后就地重试、回收裁剪层、保留图片和历史均通过");
 } finally {
   await browser.close();
 }

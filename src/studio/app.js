@@ -615,28 +615,38 @@ function boot() {
     ws.cancelExport();
     if (!force) ws.comparison.close();
     if (current && !force) ws.commit(true);
-    current?.dispose?.();
+    const previous = current;
     current = null;
-    main.classList.toggle("is-home", cmd === "start");
-    ws.setPanel("载入中…", "", el("p.hint", { text: "正在载入这个工具…" }));
-
-    let factory;
     try {
-      [factory] = await Promise.all([load(), cmd === "start" ? null : ws.prepareEditor()]);
+      previous?.dispose?.();
+      main.classList.toggle("is-home", cmd === "start");
+      ws.setPanel("载入中…", "", el("p.hint", { text: "正在载入这个工具…" }));
+      const [factory] = await Promise.all([load(), cmd === "start" ? null : ws.prepareEditor()]);
+      // 旧工具的加载结果和错误都不能覆盖新面板。
+      if (my !== seq) return;
+      ws.warnIfOriginal(ORIGINAL_INPUT.has(cmd));
+      current = { key: cmd, ...ws.mountPanel(factory) };
     } catch (err) {
-      if (my === seq) ws.setPanel("载入失败", "", el("p.hint", { text: `这个工具没能载入：${err?.message || err}` }));
+      if (my !== seq) return;
+      main.classList.remove("is-home");
+      ws.hideOverlays();
+      ws.warnIfOriginal(false);
+      if (ws.drawCustom || ws.previewMode !== "output") {
+        ws.drawCustom = null;
+        ws.previewMode = "output";
+        ws.renderSoon();
+      }
+      ws.setToolLabel("载入失败");
+      ws.setPanel("载入失败", "可以重试或切换工具，当前图片仍在工作台中。",
+        el("div.stack", {},
+          el("p.hint", { role: "alert", style: { overflowWrap: "anywhere" }, text: err?.message || String(err) }),
+          el("button.btn.btn-ghost", { type: "button", text: "重试打开", onclick: () => openPanel(cmd) }),
+          cmd !== "start" && el("button.btn.btn-ghost", { type: "button", text: "返回图片概览", onclick: () => openPanel("start") }),
+        ),
+      );
+      ws.side.scrollTop = 0;
       return;
     }
-    // await 期间用户又点了别的工具：这次的结果丢掉，别覆盖新的
-    if (my !== seq) return;
-
-    ws.warnIfOriginal(ORIGINAL_INPUT.has(cmd));
-    const def = factory(ws);
-    const built = def.build();
-    ws.setPanel(def.title, def.desc, ...built.nodes);
-    ws.setToolLabel(def.title);
-    ws.setStepLabel?.(def.title);
-    current = { key: cmd, dispose: built.dispose, keepOnDocChange: built.keepOnDocChange };
 
     ws.side.scrollTop = scroll;
     ribbon.setActive(cmd, null);

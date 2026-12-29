@@ -107,6 +107,7 @@ export function createWorkspace(host) {
 
   // ---------- 状态 ----------
   const listeners = {};
+  let building = null;
   const emit = (name, payload) => { for (const fn of listeners[name] ?? []) fn(payload); };
 
   // 面板里的主操作按钮：没图就按下去，别让人点了才弹 toast
@@ -133,13 +134,42 @@ export function createWorkspace(host) {
     /** 订阅；返回取消订阅的函数 —— 面板切换时要退订，否则监听越攒越多 */
     on(name, fn) {
       (listeners[name] ??= []).push(fn);
-      return () => {
+      let removed = false;
+      const off = () => {
+        if (removed) return;
+        removed = true;
         const arr = listeners[name] ?? [];
         const i = arr.indexOf(fn);
         if (i >= 0) arr.splice(i, 1);
       };
+      building?.push(off);
+      return off;
     },
     emit,
+    /** 面板构造是同步的。构造中断时也回收已经注册的工作区事件，防止重试后回调叠加。 */
+    mountPanel(factory) {
+      const subscriptions = [];
+      building = subscriptions;
+      let built;
+      const dispose = () => {
+        for (const off of subscriptions) off();
+        subscriptions.length = 0;
+        built?.dispose?.();
+      };
+      try {
+        const def = factory(ws);
+        built = def.build();
+        ws.setPanel(def.title, def.desc, ...built.nodes);
+        ws.setToolLabel(def.title);
+        ws.setStepLabel(def.title);
+        return { dispose, keepOnDocChange: built.keepOnDocChange };
+      } catch (error) {
+        dispose();
+        throw error;
+      } finally {
+        building = null;
+      }
+    },
     warnIfOriginal(on, message = originalWarning) {
       readsOriginal = on;
       maskNote.textContent = message;
