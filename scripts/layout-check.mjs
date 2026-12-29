@@ -136,6 +136,33 @@ try {
   assert.deepEqual(await page.locator(".doc-name").allTextContents(), ["edited.png", "blue.png", "red.png"]);
   console.log("PDF 各自编辑与原图、嵌图打码、无效页码、倒序和重复页验证通过");
 
+  await page.keyboard.press("Control+k");
+  await page.locator(".fz-input").fill("stitch");
+  await page.locator('.fz-row[data-cmd="stitch"]').click();
+  await button("透明").click();
+  assert.equal(await button("各自编辑").getAttribute("aria-pressed"), "true");
+  const row = await side.locator(".batch-row").first().elementHandle();
+  await range("间距", 10);
+  await range("间距", 0);
+  assert.ok(await row.evaluate(n => n.isConnected), "调整间距不应重建排序列表");
+  await row.dispose();
+  await side.getByLabel("成品最大边长（像素）").fill("84");
+  const preview = await page.locator("#stage canvas").first().evaluate(c => {
+    const ctx = c.getContext("2d");
+    return [c.width, c.height, getComputedStyle(c).backgroundImage.includes("gradient"),
+      ...ctx.getImageData(36, 24, 1, 1).data, ...ctx.getImageData(4, 58, 1, 1).data];
+  });
+  assert.deepEqual(preview, [72, 84, true, 0, 0, 0, 255, 0, 0, 0, 0]);
+  const editedStitch = await save("拼接并下载", "edited-stitch.png");
+  assert.deepEqual(await sampleImage(editedStitch, [[36, 24], [4, 58]]), [[0, 0, 0, 255], [0, 0, 0, 0]]);
+  await button("列表原图").click();
+  assert.ok(await page.locator(".mask-note").isVisible());
+  const originalStitch = await save("拼接并下载", "edited-stitch.png");
+  assert.deepEqual(await sampleImage(originalStitch, [[36, 24]]), [[255, 0, 0, 255]]);
+  await button("横着拼").click();
+  await button("靠下").click();
+  console.log("拼接各自编辑与原图、真实透明预览、横向对齐和排序节点复用通过");
+
   const many = Array.from({ length: 14 }, (_, i) => ({ ...red, name: "frame-" + i + ".png" }));
   await load("contactsheet", many);
   await range("分辨率", 72);

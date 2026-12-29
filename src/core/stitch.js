@@ -138,26 +138,27 @@ export function computeLayout(sizes, opts = {}) {
   return { width, height, cells };
 }
 
-// items[i] = { image, ratio }，ratio = 预览图宽 / 原图宽；导出时传 ratio: 1 的全尺寸图
+// items 也可按格子准备临时图像。预览取整后宽高的缩放率可能不同，必须分别换算。
 export function drawStitch(ctx, items, layout, scale = 1, background = "#ffffff") {
   ctx.save();
-  ctx.fillStyle = background;
-  ctx.fillRect(0, 0, layout.width * scale, layout.height * scale);
-  layout.cells.forEach((c, i) => {
-    const it = items[i];
-    if (!it || !it.image) return;
-    const k = it.ratio || 1;
-    ctx.drawImage(
-      it.image,
-      c.sx * k,
-      c.sy * k,
-      c.sw * k,
-      c.sh * k,
-      c.x * scale,
-      c.y * scale,
-      c.w * scale,
-      c.h * scale,
-    );
-  });
-  ctx.restore();
+  try {
+    ctx.fillStyle = background;
+    ctx.fillRect(0, 0, layout.width * scale, layout.height * scale);
+    layout.cells.forEach((c, i) => {
+      const it = typeof items === "function" ? items(i, c) : items[i];
+      if (!it?.image) return;
+      const sx = it.ratioX ?? it.ratio ?? 1;
+      const sy = it.ratioY ?? it.ratio ?? 1;
+      try {
+        ctx.drawImage(
+          it.image, c.sx * sx, c.sy * sy, c.sw * sx, c.sh * sy,
+          c.x * scale, c.y * scale, c.w * scale, c.h * scale,
+        );
+      } finally {
+        it.release?.();
+      }
+    });
+  } finally {
+    ctx.restore();
+  }
 }

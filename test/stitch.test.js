@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { computeLayout, fitBox, DEFAULT } from "../src/core/stitch.js";
+import { computeLayout, drawStitch, fitBox, DEFAULT } from "../src/core/stitch.js";
 
 test("竖排：宽度取最宽那张，高度是各图高之和", () => {
   const { width, height, cells } = computeLayout(
@@ -111,4 +111,29 @@ test("DEFAULT 的字段都在，且 mode 合法", () => {
   assert.equal(DEFAULT.mode, "vertical");
   assert.equal(typeof DEFAULT.gap, "number");
   assert.ok(["vertical", "horizontal", "grid"].includes(DEFAULT.mode));
+});
+
+test("逐张准备和释放编辑画布，取样使用宽、高各自的实际比例", () => {
+  const events = [];
+  const ctx = {
+    save() {}, restore() {}, fillRect() {},
+    drawImage(_img, x, y, w, h) { events.push([x, y, w, h]); },
+  };
+  const layout = computeLayout([{ width: 1, height: 2400 }, { width: 150, height: 101 }]);
+  drawStitch(ctx, i => {
+    events.push("prepare " + i);
+    return { image: {}, ratioX: i ? 0.5 : 1, ratioY: i ? 51 / 101 : 1 / 3, release: () => events.push("release " + i) };
+  }, layout);
+  assert.deepEqual(events, ["prepare 0", [0, 0, 1, 800], "release 0", "prepare 1", [0, 0, 75, 51], "release 1"]);
+});
+
+test("绘制失败也要释放临时图层、恢复绘制状态", () => {
+  const events = [];
+  const ctx = {
+    save() {}, restore() { events.push("restore"); }, fillRect() {},
+    drawImage() { throw new Error("draw failed"); },
+  };
+  const item = { image: {}, release: () => events.push("release") };
+  assert.throws(() => drawStitch(ctx, [item], computeLayout([{ width: 10, height: 20 }])), /draw failed/);
+  assert.deepEqual(events, ["release", "restore"]);
 });

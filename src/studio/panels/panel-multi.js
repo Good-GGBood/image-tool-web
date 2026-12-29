@@ -7,9 +7,10 @@ import { createZip } from "../../core/zip.js";
 import { exportImage } from "../../core/pipeline.js";
 import { createPdfBlob, SIZES } from "../../core/pdf.js";
 import { DEFAULT as SPLIT_DEFAULT, PRESETS as SPLIT_PRESETS, clampCount, sliceGrid, computeSlices, splitLines, sliceName } from "../../core/split.js";
-import { MODES, ALIGNS, FITS, DEFAULT as STITCH_DEFAULT, computeLayout, drawStitch } from "../../core/stitch.js";
+import { MODES, ALIGNS, FITS, DEFAULT as STITCH_DEFAULT, computeLayout } from "../../core/stitch.js";
 import { makeCanvas, ctx2d, encodeCanvas, supportsFormat, EXT } from "../../core/encode.js";
-import { fitPreview, paintCheckerboard } from "../../core/transform.js";
+import { fitPreview } from "../../core/transform.js";
+import { paintStitch, releaseStitchInputs, stitchInputs } from "../stitch-source.js";
 import { exportJob } from "../export-job.js";
 import { batchExport, exportDocument } from "../batch-export.js";
 import { pageRange } from "../../core/page-range.js";
@@ -152,6 +153,9 @@ export function stitchPanel(ws) {
       const opts = { ...STITCH_DEFAULT, format: "png", quality: 0.92, bg: "#ffffff" };
       const info = el("div.stats");
       const orderHost = el("div.batch-list");
+      let items = [];
+      let inputError = "";
+      const source = sourcePicker(ws, opts, () => { job.cancel(); onDocs(); });
 
       const modeSeg = seg(MODES.map((m) => [m.key, m.label]), opts.mode, (m) => {
         opts.mode = m;
@@ -235,20 +239,18 @@ export function stitchPanel(ws) {
         colsField.hidden = opts.mode !== "grid";
         fitField.hidden = opts.mode !== "grid";
         alignField.hidden = opts.mode === "grid";
-      }
-
-      function paintLayout(ctx, docs, layout, w, h, bg) {
-        ctx.save();
-        ctx.scale(w / layout.width, h / layout.height);
-        drawStitch(ctx, docs.map(d => ({ image: d.source, ratio: 1 })), layout, 1, bg);
-        ctx.restore();
+        alignSeg.firstChild.textContent = opts.mode === "horizontal" ? "靠上" : "靠左";
+        alignSeg.lastChild.textContent = opts.mode === "horizontal" ? "靠下" : "靠右";
       }
 
       function draw() {
-        const layout = computeLayout(ws.docs, opts);
+        const layout = computeLayout(items, opts);
         const size = output(layout);
         ws.drawCustom = () => {
-          if (!ws.docs.length || !layout.cells.length) return;
+          if (!items.length || !layout.cells.length) {
+            ws.canvas.width = ws.canvas.height = 0;
+            return;
+          }
           const boxW = Math.max(80, ws.stage.clientWidth - 40);
           const boxH = Math.max(80, ws.stage.clientHeight - 40);
           const k = Math.min(1, boxW / size.width, boxH / size.height);
@@ -258,12 +260,11 @@ export function stitchPanel(ws) {
           c.style.width = c.width + "px";
           c.style.height = c.height + "px";
           const ctx = c.getContext("2d");
-          if (background() === "transparent") paintCheckerboard(ctx, c.width, c.height);
-          paintLayout(ctx, ws.docs, layout, c.width, c.height, background());
+          c.classList.toggle("preview-grid", background() === "transparent");
+          paintStitch(ctx, items, layout, c.width, c.height, background(), true);
           ws.preview = { width: c.width, height: c.height, out: { width: size.width, height: size.height }, scale: k };
         };
         ws.render();
-        renderOrder();
       }
 
       function renderOrder() {
@@ -273,13 +274,16 @@ export function stitchPanel(ws) {
           return;
         }
         ws.docs.forEach((d, i) => {
+          const size = items[i] ?? d;
           const up = el("button.doc-del", { type: "button", text: "↑", title: "往前挪", "aria-label": `把 ${d.file.name} 往前挪` });
           const down = el("button.doc-del", { type: "button", text: "↓", title: "往后挪", "aria-label": `把 ${d.file.name} 往后挪` });
+          up.disabled = i === 0;
+          down.disabled = i === ws.docs.length - 1;
           up.addEventListener("click", (e) => { e.stopPropagation(); move(i, i - 1); });
           down.addEventListener("click", (e) => { e.stopPropagation(); move(i, i + 1); });
           orderHost.append(el("div.batch-row", {},
             el("span.batch-name", { text: `${i + 1}. ${d.file.name}` }),
-            el("span.batch-size", { text: `${d.width} × ${d.height}` }),
+            el("span.batch-size", { text: `${size.width} × ${size.height}` }),
             up, down,
           ));
         });
@@ -293,7 +297,11 @@ export function stitchPanel(ws) {
       }
 
       function refresh() {
-        const layout = computeLayout(ws.docs.map((d) => ({ width: d.width, height: d.height })), opts);
+        if (inputError) {
+          info.replaceChildren(hint(inputError));
+          return;
+        }
+        const layout = computeLayout(items, opts);
         if (!ws.docs.length) {
           info.replaceChildren(statRow("提示", "先拖几张图片进来"));
           return;
@@ -312,9 +320,13 @@ export function stitchPanel(ws) {
 
       const job = exportJob(ws, {
         title: "拼接并下载",
-        valid: () => maxEdge.reportValidity() && (opts.mode !== "grid" || colsInput.reportValidity()),
+        valid() {
+          if (inputError) { ws.toast(inputError, { type: "error" }); return false; }
+          return maxEdge.reportValidity() && (opts.mode !== "grid" || colsInput.reportValidity());
+        },
         async execute({ docs, signal, update }) {
-          const layout = computeLayout(docs, opts);
+          const inputs = stitchInputs(ws, docs, opts.edited);
+          const layout = computeLayout(inputs, opts);
           const { width, height } = output(layout);
           const { format, quality } = opts;
           const bg = background();
@@ -325,7 +337,7 @@ export function stitchPanel(ws) {
           // 直接在成品尺寸的画布上拼接，省去原尺寸中间图以及再走单图管线的一份画布。
           const canvas = makeCanvas(width, height);
           try {
-            paintLayout(ctx2d(canvas), docs, layout, width, height, bg);
+            paintStitch(ctx2d(canvas), inputs, layout, width, height, bg);
             const blob = await encodeCanvas(canvas, { format, quality });
             return { blob, name: base + "-stitch." + EXT[format], note: "已导出 " + formatBytes(blob.size) };
           } finally {
@@ -334,16 +346,30 @@ export function stitchPanel(ws) {
         },
       });
 
-      const onDocs = () => { draw(); refresh(); };
+      function onDocs() {
+        source.sync();
+        releaseStitchInputs(items);
+        inputError = "";
+        try {
+          items = stitchInputs(ws, ws.docs, opts.edited);
+        } catch (error) {
+          items = [];
+          inputError = error.message;
+        }
+        renderOrder();
+        draw();
+        refresh();
+      }
       const offDocs = ws.on("docs", onDocs);
       const offLoad = ws.on("load", onDocs);
 
+      const offSelect = ws.on("select", onDocs);
       syncFields();
-      draw();
-      refresh();
+      onDocs();
 
       return {
         nodes: [
+          source.node,
           group("顺序", hint("按这个顺序拼。↑ ↓ 调整位置。"), orderHost),
           group("拼接方式", modeSeg, colsField, fitField, field("间距", gap.input, gap.out), field("留白", pad.input, pad.out)),
           group("统一尺寸", sizeChips, alignField),
@@ -354,6 +380,8 @@ export function stitchPanel(ws) {
           job.dispose();
           offDocs();
           offLoad();
+          offSelect();
+          releaseStitchInputs(items);
           ws.drawCustom = null;
           ws.render();
         },
@@ -369,9 +397,9 @@ function sourcePicker(ws, opts, cancel) {
   const control = seg([[false, "列表原图"], [true, "各自编辑"]], false, edited => {
     chosen = true;
     if (opts.edited === edited) return;
-    cancel();
     opts.edited = edited;
     sync();
+    cancel();
   });
   control.setAttribute("aria-label", "图片来源");
 
