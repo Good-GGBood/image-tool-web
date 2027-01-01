@@ -76,8 +76,8 @@ export function longshadowPanel(ws) {
         syncInfo();
       });
       const colorInput = el("input", {
-        type: "color", value: w.color,
-        oninput: () => { w.color = colorInput.value; ws.render(); syncInfo(); },
+        type: "color", "aria-label": "自定义阴影颜色", value: w.color,
+        oninput: () => { w.color = colorInput.value; colorChips.set(w.color); ws.render(); syncInfo(); },
       });
 
       function syncSliders() {

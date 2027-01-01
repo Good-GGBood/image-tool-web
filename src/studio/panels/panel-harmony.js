@@ -84,7 +84,7 @@ export function harmonyPanel(ws) {
       const ruleNote = el("p.hint.harmony-note");
       const pickRow = el("div.chips");
       const hexInput = el("input.input.harmony-hex", { type: "text", maxlength: "7", spellcheck: "false", placeholder: "#3b7bbf" });
-      const colorInput = el("input.harmony-color", { type: "color", value: "#3b7bbf" });
+      const colorInput = el("input.harmony-color", { type: "color", "aria-label": "配色基色", value: "#3b7bbf" });
 
       let colors = [];
       let sources = [];

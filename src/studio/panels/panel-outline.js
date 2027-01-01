@@ -96,7 +96,7 @@ export function outlinePanel(ws) {
         onInput: (v) => { o.soft = v; refresh(); },
       });
       const colorInput = el("input.color-input", {
-        type: "color",
+        type: "color", "aria-label": "自定义描边颜色",
         value: o.color,
         oninput: () => { o.color = colorInput.value; presetBox.set(null); refresh(); },
       });

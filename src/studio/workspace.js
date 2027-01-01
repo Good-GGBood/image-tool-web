@@ -961,11 +961,17 @@ export function createWorkspace(host) {
       emit("crop", { crop: ws.state.crop });
       ws.renderSoon();
     })
-      : name === "redact" ? createRedactOverlay(inner, canvas, (list) => {
+      : name === "redact" ? createRedactOverlay(inner, canvas, (list, _selected, finished) => {
         // redact 浮层自己维护框，这里只把快照接过来：预览与导出都读 ws.regions
         ws.regions = list.length && ws.state ? sourceRegions(list, ws.state, canvas) : [];
         emit("regions", { regions: ws.regions });
-        ws.renderSoon();
+        // 拖动中只更新预览；落框、移框结束、删除或清空必须各自可撤销。
+        if (finished) {
+          ws.render();
+          ws.commit(true);
+        } else {
+          ws.renderSoon();
+        }
       })
         : createSplitOverlay(inner);
     o.layer.hidden = true;
@@ -1129,6 +1135,14 @@ export function createWorkspace(host) {
 
     const errors = [];
     const added = await imports.add(good, {
+      // 文件选择器产生的 File 可能仍依赖磁盘路径。逐张读取到浏览器
+      // 自己管理的 Blob，让解码、编辑及草稿共用同一份稳定的输入。
+      async prepareFile(file) {
+        if (!(file instanceof File)) return file;
+        const content = await new Response(file.stream()).blob();
+        if (content.size !== file.size) throw new Error("原文件读取不完整，请重新选择");
+        return new File([content], file.name, { type: file.type, lastModified: file.lastModified });
+      },
       prepare: () => {
         if (!ws.editor) {
           importText.textContent = "正在载入编辑工具…";

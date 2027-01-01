@@ -8,7 +8,7 @@
 // 因为全尺寸一次要几百毫秒，每拖一下滑杆都重算会卡死。
 
 import { DEFAULT, TINTS, describe, normalize, tintOf } from "../../core/anamorphic.js";
-import { chips, field, ghostBtn, group, hint, slider, statRow } from "../controls.js";
+import { chips, field, ghostBtn, group, hint, quickOutput, slider, statRow } from "../controls.js";
 import { el } from "../../ui/dom.js";
 
 export function anamorphicPanel(ws) {
@@ -199,6 +199,7 @@ export function anamorphicPanel(ws) {
           ),
           group("当前", info),
           group("操作", resetBtn),
+          quickOutput(ws, "anamorphic"),
         ],
         dispose() {
           offLoad();

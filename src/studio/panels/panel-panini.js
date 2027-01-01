@@ -1,5 +1,5 @@
 import { el } from "../../ui/dom.js";
-import { chips, field, ghostBtn, group, hint, slider, statRow } from "../controls.js";
+import { chips, field, ghostBtn, group, hint, quickOutput, slider, statRow } from "../controls.js";
 import { DEFAULT, MODES, describe, normalize, stretchOf } from "../../core/panini.js";
 
 /** 几个能直接点的视野档位 —— 拖滑杆找感觉太慢，常见焦段先摆出来。 */
@@ -168,7 +168,7 @@ export function paniniPanel(ws) {
       syncInfo();
 
       return {
-        nodes,
+        nodes: [...nodes, quickOutput(ws, "panini")],
         dispose() {
           off?.();
           offSel?.();

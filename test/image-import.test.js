@@ -150,3 +150,39 @@ test("过大、无效的位图会在解码层释放", async () => {
     else globalThis.createImageBitmap = original;
   }
 });
+
+test("导入时对每个文件只做一次快照，解码和存档使用同一份内容", async () => {
+  const calls = [];
+  const queue = createImportQueue(async file => {
+    calls.push("decode:" + file.name);
+    return { source: file };
+  });
+  const added = await queue.add([{ name: "one" }, { name: "two" }], {
+    async prepareFile(file) {
+      calls.push("copy:" + file.name);
+      return { name: file.name + ".copy" };
+    },
+  });
+  assert.deepEqual(calls, ["copy:one", "decode:one.copy", "copy:two", "decode:two.copy"]);
+  for (const image of added) assert.equal(image.file, image.source);
+});
+
+test("准备文件时取消不再开始解码，失败的单张不会阻断下一张", async () => {
+  let count = 0;
+  const queue = createImportQueue(async () => { count++; return {}; });
+  let ready;
+  const p = queue.add(["first"], { prepareFile: () => new Promise(resolve => { ready = resolve; }) });
+  await tick();
+  queue.cancel();
+  ready("late");
+  assert.equal(await p, null);
+  await tick();
+  assert.equal(count, 0);
+  const errors = [];
+  const added = await queue.add(["bad", "ok"], {
+    prepareFile(file) { if (file === "bad") throw new Error("error"); return file; },
+    failed(file) { errors.push(file); },
+  });
+  assert.deepEqual(errors, ["bad"]);
+  assert.equal(added[0].file, "ok");
+});

@@ -27,6 +27,33 @@ export async function checkWorkflows(page, tool, file) {
     }
   }
 
+  // 一个任务内连续画框、删除，不能被滑杆的防抖计时合并成同一次撤销。
+  await load("redact");
+  await act("纯黑遮挡");
+  await page.locator(".redact-layer").evaluate(layer => {
+    const box = layer.getBoundingClientRect();
+    const drag = (type, x, y) => layer.dispatchEvent(new PointerEvent(type, {
+      bubbles: true, pointerId: 1, clientX: box.left + x * box.width, clientY: box.top + y * box.height,
+    }));
+    for (const y of [0.1, 0.6]) {
+      drag("pointerdown", 0.2, y);
+      drag("pointermove", 0.8, y + 0.25);
+      drag("pointerup", 0.8, y + 0.25);
+    }
+    [...document.querySelectorAll(".side button")].find(b => b.textContent === "删除选中框").click();
+  });
+  const boxes = page.locator(".redact-box");
+  assert.equal(await boxes.count(), 1);
+  const history = name => page.locator(`.status-line [aria-label="${name}"]`).click();
+  await history("撤销");
+  assert.equal(await boxes.count(), 2);
+  await history("重做");
+  assert.equal(await boxes.count(), 1);
+  await act("清除全部遮蔽");
+  assert.equal(await boxes.count(), 0);
+  await history("撤销");
+  assert.equal(await boxes.count(), 1);
+
   await load("convert");
   const name = side.getByLabel("另存为");
   await act("PNG");
@@ -73,20 +100,29 @@ export async function checkWorkflows(page, tool, file) {
   await docs.first().click();
   assert.equal(await range.inputValue(), "70");
 
-  for (const cmd of ["lumamask", "collage", "barcode"]) {
+  for (const cmd of ["lumamask", "collage", "barcode", "qr", "resize"]) {
     await load(cmd);
     if (cmd === "lumamask") {
       await act("抬暗部");
       assert.equal(await range.inputValue(), "100");
     }
-    if (cmd === "barcode") {
+    if (cmd === "barcode" || cmd === "qr") {
       await side.locator("textarea").fill("ABC-1234");
-      await act("只出条码");
+      await act(cmd === "barcode" ? "只出条码" : "只出二维码");
+    }
+    if (cmd === "resize") {
+      const width = side.getByLabel("宽", { exact: true });
+      await width.fill("20001");
+      assert.ok(await primary.isDisabled());
+      await act("原始");
+      assert.equal(await width.inputValue(), "96");
+      assert.ok(await primary.isDisabled());
+      await width.fill("48");
     }
     await act("PNG");
     const dimensions = await side.locator(".stats").innerText();
     // 在同一个浏览器任务中点导出、换格式、换图，保证编码回调还没执行。
-    const data = await save("A-" + cmd + ".png", () => primary.evaluate(b => {
+    const data = await save(cmd === "resize" ? "A-48x30.png" : "A-" + cmd + ".png", () => primary.evaluate(b => {
       b.click();
       [...document.querySelectorAll(".side button")].find(n => n.textContent === "JPG").click();
       document.querySelectorAll(".doc-open")[1].click();

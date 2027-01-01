@@ -4,7 +4,7 @@
 import { el, debounce } from "../../ui/dom.js";
 import { outputSize } from "../../core/transform.js";
 import { formatBytes } from "../../core/format.js";
-import { PRESETS as WM_PRESETS, COLORS as WM_COLORS } from "../../core/watermark.js";
+import { PRESETS as WM_PRESETS, COLORS as WM_COLORS, measureWatermark } from "../../core/watermark.js";
 import { PRESETS as ADJ_PRESETS, isIdentity } from "../../core/adjust.js";
 import { createExifPanel } from "../../ui/exif-panel.js";
 import {
@@ -133,7 +133,7 @@ export function cropPanel(ws) {
 export function redactPanel(ws) {
   return {
     title: "打码",
-    desc: "在画布上拖出要遮的地方，可以拖多个框；选中后按 Delete 删。",
+    desc: "在画布上拖出一个或多个遮蔽框。点选框后可单独删除，也可按 Delete。",
     build() {
       const opts = { format: "png", quality: 0.92 };
       const info = el("div.stats");
@@ -156,12 +156,11 @@ export function redactPanel(ws) {
 
       const intensity = group("强度", field("格子粗细 / 模糊半径", strength.input, strength.out));
       intensity.hidden = mode === "solid";
-      const clearBtn = ghostBtn("清除全部遮蔽", () => {
-        overlay.clear();
-        ws.regions = [];
-        ws.render();
-        refresh();
+      const removeBtn = ghostBtn("删除选中框", () => {
+        if (overlay.selected >= 0) overlay.remove(overlay.selected);
       });
+      removeBtn.hidden = true;
+      const clearBtn = ghostBtn("清除全部遮蔽", () => overlay.clear());
 
       const q = slider({ min: 30, max: 95, value: 92, format: (v) => `${v}%`, onInput: (v) => { opts.quality = v / 100; } });
       const qualityField = field("质量", q.input, q.out);
@@ -176,6 +175,7 @@ export function redactPanel(ws) {
         if (!ws.doc) { info.replaceChildren(statRow("提示", "先选一张图片")); return; }
         clearBtn.hidden = ws.regions.length === 0;
         const selected = ws.regions[overlay.selected];
+        removeBtn.hidden = !selected;
         if (selected && selected.mode !== mode) {
           mode = selected.mode;
           modeSeg.set(mode);
@@ -212,7 +212,7 @@ export function redactPanel(ws) {
           group("文件", exif.node),
           group("遮盖方式", modeSeg),
           intensity,
-          group("操作", clearBtn, hint("遮挡隐私建议用纯黑。下载后请核对成品。多图工具支持「图片来源」时，选择「各自编辑」可保留遮挡。")),
+          group("操作", removeBtn, clearBtn, hint("遮挡隐私建议用纯黑。下载后请核对成品。多图工具支持「图片来源」时，选择「各自编辑」可保留遮挡。")),
           group("输出格式", fmtSeg, qualityField),
           group("尺寸", info, exportBtn),
         ],
@@ -237,6 +237,7 @@ export function watermarkPanel(ws) {
     build() {
       const opts = { format: "jpeg", quality: 0.9 };
       const mark = ws.watermark;
+      const meter = document.createElement("canvas").getContext("2d");
       const info = el("div.stats");
       const exif = createExifPanel();
 
@@ -255,6 +256,7 @@ export function watermarkPanel(ws) {
         mark.tile = p.tile;
         ws.render();
         syncPresets();
+        refresh();
       });
 
       function syncPresets() {
@@ -278,7 +280,7 @@ export function watermarkPanel(ws) {
       const angle = slider({
         min: -90, max: 90, step: 5, value: mark.rotate,
         format: (v) => `${v}°`,
-        onInput: (v) => { mark.rotate = v; ws.render(); },
+        onInput: (v) => { mark.rotate = v; ws.render(); refresh(); },
       });
 
       const colorBox = el("div.chips");
@@ -303,10 +305,14 @@ export function watermarkPanel(ws) {
 
       function refresh() {
         if (!ws.doc) { info.replaceChildren(statRow("提示", "先选一张图片")); return; }
+        const { width, height } = outputSize(ws.state);
+        const box = measureWatermark(meter, mark, width, height);
+        const px = box ? box.fontSize * box.scale : Math.max(9, Math.round(width * mark.size));
         info.replaceChildren(
           statRow("输出尺寸", outputLabel(ws)),
           statRow("原图", `${ws.doc.width} × ${ws.doc.height}`),
-          statRow("字号", `${Math.max(9, Math.round(ws.doc.width * mark.size))} px`),
+          statRow("字号", `${Math.round(px * 10) / 10} px`),
+          ...(box?.scale < 1 ? [statRow("适配", "已等比缩小以显示全文，请检查清晰度或缩短文字。")] : []),
         );
       }
 
@@ -330,7 +336,7 @@ export function watermarkPanel(ws) {
         nodes: [
           group("文件", exif.node),
           group("文字", field("内容", textInput)),
-          group("位置", presetBox, hint("平铺会把文字铺满整张图。位置是归一化坐标，和图片尺寸无关。")),
+          group("位置", presetBox, hint("单处水印会自动避开边缘，过长时等比缩小。平铺会覆盖整张图。")),
           group("样式",
             field("字号", size.input, size.out),
             field("透明度", alpha.input, alpha.out),

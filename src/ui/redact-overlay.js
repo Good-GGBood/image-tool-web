@@ -15,7 +15,7 @@ export function createRedactOverlay(host, canvas, onChange) {
   let currentStrength = 1;
 
   const snapshot = () => regions.map(({ x, y, w, h, mode, strength }) => ({ x, y, w, h, mode, strength }));
-  const emit = () => onChange(snapshot(), selected);
+  const emit = (finished = false) => onChange(snapshot(), selected, finished);
 
   function toCanvas(e) {
     const r = canvas.getBoundingClientRect();
@@ -105,10 +105,19 @@ export function createRedactOverlay(host, canvas, onChange) {
     }
     drag = null;
     paint();
-    emit();
+    emit(true);
   }
   layer.addEventListener("pointerup", endDrag);
   layer.addEventListener("pointercancel", endDrag);
+
+  function remove(i) {
+    if (drag || !regions[i]) return;
+    regions[i].node.remove();
+    regions.splice(i, 1);
+    selected = regions.length - 1;
+    paint();
+    emit(true);
+  }
 
   document.addEventListener("keydown", (e) => {
     if (drag || layer.hidden || layer.closest(".is-comparing") || e.defaultPrevented || e.target?.isContentEditable ||
@@ -116,11 +125,7 @@ export function createRedactOverlay(host, canvas, onChange) {
         /^(INPUT|TEXTAREA|SELECT)$/.test(e.target?.tagName)) return;
     if ((e.key === "Delete" || e.key === "Backspace") && selected >= 0 && regions[selected]) {
       e.preventDefault();
-      regions[selected].node.remove();
-      regions.splice(selected, 1);
-      selected = regions.length - 1;
-      paint();
-      emit();
+      remove(selected);
     }
   });
 
@@ -161,21 +166,14 @@ export function createRedactOverlay(host, canvas, onChange) {
         emit();
       }
     },
-    remove(i) {
-      if (!regions[i]) return;
-      regions[i].node.remove();
-      regions.splice(i, 1);
-      selected = regions.length - 1;
-      paint();
-      emit();
-    },
+    remove,
     clear() {
       drag = null;
       for (const r of regions) r.node.remove();
       regions.length = 0;
       selected = -1;
       paint();
-      emit();
+      emit(true);
     },
     /** 整批换掉所有框：撤销/重做要把框连位置一起还原 */
     setRegions(list = []) {

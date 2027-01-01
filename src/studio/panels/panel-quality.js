@@ -6,6 +6,7 @@
 import { el } from "../../ui/dom.js";
 import { blockBand, edgeBand, inspect, noiseBand, sharpnessBand, verdict } from "../../core/quality.js";
 import { currentCanvas } from "../workspace.js";
+import { outputSize } from "../../core/transform.js";
 import { ghostBtn, group, hint, statRow } from "../controls.js";
 
 const SAMPLE_EDGE = 1400;
@@ -45,12 +46,16 @@ export function qualityPanel(ws) {
         const r = inspect(data, canvas.width, canvas.height);
         last = r;
 
+        const { width, height } = outputSize(ws.state);
+        const megapixels = width * height / 1e6;
+        const sampled = width !== r.width || height !== r.height;
         const b = r.blockiness;
         const e = r.edgeWidth;
 
         stats.replaceChildren(
-          row("尺寸", `${r.width} × ${r.height}`),
-          row("像素", `${r.megapixels.toFixed(2)} MP`),
+          row("输出尺寸", `${width} × ${height}`),
+          row("输出像素", `${megapixels.toFixed(2)} MP`),
+          ...(sampled ? [row("分析尺寸", `${r.width} × ${r.height}`)] : []),
           row("锐度", Math.round(r.sharpness).toString(), sharpnessBand(r.sharpness)),
           row("噪点", r.noise.toFixed(2), noiseBand(r.noise)),
           row("块效应", b.ratio.toFixed(2), blockBand(b.ratio, b.unique)),
@@ -58,7 +63,7 @@ export function qualityPanel(ws) {
         );
 
         summary.replaceChildren(
-          el("p.verdict", { text: verdict(r) }),
+          el("p.verdict", { text: verdict({ ...r, megapixels }) }),
           ...(r.notes.length ? [el("p.muted", { text: r.notes.join("；") })] : []),
         );
       }
@@ -78,7 +83,7 @@ export function qualityPanel(ws) {
             "读数",
             stats,
             hint(
-              "读的是当前裁剪、打码、调色之后的结果，和导出是同一份像素 —— 所以这里看到的问题，导出去也带着。",
+              "按当前裁剪、打码、调色后的图像取样。锐度、噪点、块效应和边缘宽度采用分析尺寸，输出尺寸和像素总数按实际成品计算。",
             ),
           ),
           group("结论", summary),

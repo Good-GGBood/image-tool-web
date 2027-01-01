@@ -23,6 +23,16 @@ export function clonePanel(ws) {
     build() {
       // 不能 const：撤销会把 ws.clone 整个换成快照里的新对象
       let cl = ws.clone;
+      // One drag yields many sampled segments. Never evict earlier work to make room.
+      let warned = false;
+      const canAppend = () => {
+        if (cl.strokes.length < MAX_STROKES) return true;
+        if (!warned) {
+          warned = true;
+          ws.toast("已达到笔段上限，已保留之前的编辑。请撤销部分操作，或导出后重新打开继续。", { ttl: 5000 });
+        }
+        return false;
+      };
       let painting = null;
       let cursor = null;
       let picked = cl.strokes.length ? { x: cl.strokes[0].sx, y: cl.strokes[0].sy } : null;
@@ -147,6 +157,7 @@ export function clonePanel(ws) {
       };
 
       const onDown = (e) => {
+        warned = false;
         if (!ws.doc || e.button !== 0) return;
         const p = toNorm(e);
         if (!p) return;
@@ -174,8 +185,8 @@ export function clonePanel(ws) {
           opacity: strokeOpacity,
         });
         if (!stroke) return;
+        if (!canAppend()) return;
         cl.strokes.push(stroke);
-        if (cl.strokes.length > MAX_STROKES) cl.strokes.shift();
         painting = stroke;
         try {
           ws.canvas.setPointerCapture(e.pointerId);
@@ -211,9 +222,9 @@ export function clonePanel(ws) {
           opacity: strokeOpacity,
         });
         if (!next) return;
+        if (next && !canAppend()) return;
         painting = next;
         cl.strokes.push(next);
-        if (cl.strokes.length > MAX_STROKES) cl.strokes.shift();
         ws.renderSoon();
       };
 
@@ -332,7 +343,7 @@ export function clonePanel(ws) {
         const first = cl.strokes[0];
         const off = first ? `${Math.round((first.x0 - first.sx) * 100)}% · ${Math.round((first.y0 - first.sy) * 100)}%` : "还没定";
         stats.replaceChildren(
-          statRow("笔画", `${cl.strokes.length} 笔（最多 ${MAX_STROKES}）`),
+          statRow("笔段", `${cl.strokes.length} 段（上限 ${MAX_STROKES}）${cl.strokes.length >= MAX_STROKES ? " · 已满" : ""}`),
           statRow("取样点", picked ? `左 ${Math.round(picked.x * 100)}% · 上 ${Math.round(picked.y * 100)}%` : "还没定（Alt 点一下）"),
           statRow("偏移", cl.strokes.length ? `横移 ${off}` : "还没刷"),
           statRow("盖住", isIdentity(ws.clone) ? "全都不作用" : `约 ${cover}% 的像素`),

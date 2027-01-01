@@ -1,5 +1,5 @@
 import { el } from "../../ui/dom.js";
-import { field, ghostBtn, group, hint, slider, statRow } from "../controls.js";
+import { field, ghostBtn, group, hint, quickOutput, slider, statRow } from "../controls.js";
 import { DEFAULT, describe, normalize, skewOf } from "../../core/keystone.js";
 
 /** 两条边 + 四个角，全用滑杆。八个滑杆看不清，分三组。 */
@@ -167,7 +167,7 @@ export function keystonePanel(ws) {
       syncInfo();
 
       return {
-        nodes,
+        nodes: [...nodes, quickOutput(ws, "keystone")],
         dispose() {
           off?.();
           offSel?.();

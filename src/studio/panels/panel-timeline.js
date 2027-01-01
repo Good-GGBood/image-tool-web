@@ -65,15 +65,22 @@ export function timelinePanel(ws) {
         }
         if (signal.aborted) return;
         ascBtn.disabled = descBtn.disabled = docs.length < 2;
-        const { rows: built, stats: s } = buildTimeline(items);
+        const { rows: built, order, stats: s } = buildTimeline(items);
         rows = built;
+        let longest = "—";
+        if (s.biggest) {
+          const { at, ms } = s.biggest;
+          const before = order[at - 1];
+          const after = order[at];
+          longest = formatGap(ms) + "（列表 #" + (before + 1) + " 与 #" + (after + 1) + "）";
+        }
         stats.replaceChildren(
           statRow("张数", `${s.count} 张`),
           statRow("含 EXIF 时间", `${s.fromExif} 张`),
           statRow("采用文件时间", `${s.timed - s.fromExif} 张`),
           statRow("带时区", `${s.exact} 张`),
           statRow("时间跨度", s.spanMs ? formatGap(s.spanMs) : "—"),
-          statRow("最大间隔", s.biggest ? `${formatGap(s.biggest.ms)}（第 ${s.biggest.at} 与第 ${s.biggest.at + 1} 张之间）` : "—"),
+          statRow("最大间隔", longest),
           statRow("同一秒", s.sameSecond ? `${s.sameSecond} 处` : "没有"),
         );
 

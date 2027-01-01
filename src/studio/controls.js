@@ -153,3 +153,22 @@ export function targetSizeControl(opts, quality, onInput) {
     set(bytes) { input.value = formatBytes(bytes); changed(); },
   };
 }
+
+/** Standard single-image output for panels that already use the workspace preview. */
+export function quickOutput(ws, suffix) {
+  let format = "png";
+  const formats = formatSeg(["png", "jpeg", "webp"], format, (f) => {
+    format = f;
+    qualityField.hidden = format === "png";
+  });
+  const quality = slider({
+    min: 30, max: 95, value: 92, format: (v) => v + "%",
+    onInput: () => {},
+  });
+  const qualityField = field("质量", quality.input, quality.out);
+  qualityField.hidden = true;
+  const download = primaryBtn("应用并下载", () => ws.export({
+    format, quality: quality.input.valueAsNumber / 100, suffix,
+  }));
+  return group("输出格式", formats, qualityField, download);
+}

@@ -8,7 +8,8 @@
 // 所以这里读源图像素、转完直接编码下载，不带状态、不进撤销栈。
 
 import { applyTransform, gamutCheck, gamutVerdict, profileOf, transform } from "../../core/colorspace.js";
-import { identifySpace, inflateIcc, locateIcc, parseIcc } from "../../core/icc.js";
+import { tagCanvasOutput } from "../../core/color-output.js";
+import { inflateIcc, locateIcc, parseIcc } from "../../core/icc.js";
 import { baseName, formatBytes, stripExt } from "../../core/format.js";
 import { ctx2d, encodeCanvas, makeCanvas } from "../../core/encode.js";
 import { el } from "../../ui/dom.js";
@@ -37,7 +38,8 @@ export function colorSpacePanel(ws) {
     build() {
       const opts = { format: "png", quality: 0.92 };
       const state = { target: "srgb", source: "srgb", auto: true };
-      let parsed = null;
+      let revision = 0;
+      let busy = false;
       let srcKind = "";
 
       const stats = el("div.stats");
@@ -73,33 +75,35 @@ export function colorSpacePanel(ws) {
 
       /** 读源图的配置，决定「它本来是什么空间」 */
       async function readSource() {
-        parsed = null;
-        srcKind = "";
-        state.auto = true;
+        const request = ++revision;
         const doc = ws.doc;
-        if (!doc?.file) {
-          srcLine.textContent = "还没读源图";
-          sync();
-          return;
-        }
+        state.source = null;
+        state.auto = true;
+        srcKind = "";
+        sync();
+        if (!doc?.file) return;
+        let key = null;
+        let description;
         try {
           const bytes = new Uint8Array(await doc.file.arrayBuffer());
+          if (request !== revision || ws.doc !== doc) return;
           const found = locateIcc(bytes);
           if (!found) {
-            srcKind = "没带配置（按 sRGB 处理）";
-            state.source = "srgb";
-            sync();
-            return;
+            description = "没带配置（按 sRGB 处理）";
+            key = "srgb";
+          } else {
+            const raw = found.compressed ? await inflateIcc(found.data) : found.data;
+            const parsed = parseIcc(raw);
+            description = `${found.kind} · ${parsed.space.name}`;
+            key = spaceKeyOf(parsed);
           }
-          const raw = found.compressed ? await inflateIcc(found.data) : found.data;
-          parsed = parseIcc(raw);
-          srcKind = `${found.kind} · ${parsed.space.name}`;
-          const key = spaceKeyOf(parsed);
-          if (key) state.source = key;
-          else state.auto = false; // 认不出就让用户自己选，别替他猜
         } catch (err) {
-          srcKind = `配置读不了：${err.message || err}`;
+          description = `配置读不了：${err.message || err}`;
         }
+        // 切图、重读或手动选择后，迟到的结果不能覆盖当前选择。
+        if (request !== revision || ws.doc !== doc) return;
+        srcKind = description;
+        if (state.auto) state.source = key;
         sync();
       }
 
@@ -110,8 +114,10 @@ export function colorSpacePanel(ws) {
           : "还没读源图";
         srcBox.set(state.source);
         dstBox.set(state.target);
-        if (!doc) {
-          stats.replaceChildren(statRow("提示", "先选一张图片"));
+        runBtn.disabled = busy || !doc?.file || !srcKind || !state.source || state.source === state.target;
+        if (!doc?.file || !srcKind || !state.source) {
+          const message = !doc?.file ? "先选一张图片" : !srcKind ? "正在读配置…" : "请手动选择源空间";
+          stats.replaceChildren(statRow("提示", message));
           gamutBox.replaceChildren();
           note.textContent = "";
           return;
@@ -139,29 +145,48 @@ export function colorSpacePanel(ws) {
           ws.toast("源和目标是同一个空间，不用转");
           return;
         }
+        const source = profileOf(state.source);
+        const target = profileOf(state.target);
+        const format = opts.format;
+        const qualityValue = opts.quality;
+        busy = true;
         runBtn.disabled = true;
         ws.status.show("正在转换…");
         try {
           const canvas = makeCanvas(doc.width, doc.height);
           const ctx = ctx2d(canvas);
-          ctx.drawImage(doc.source, 0, 0, doc.width, doc.height);
+          if (!doc.file || typeof createImageBitmap !== "function") {
+            throw new Error("需要原文件和支持按原色值解码的浏览器");
+          }
+          // The normal preview path has already applied browser color management.
+          const raw = await createImageBitmap(doc.file, {
+            imageOrientation: "from-image", colorSpaceConversion: "none",
+          });
+          try {
+            ctx.drawImage(raw, 0, 0, doc.width, doc.height);
+          } finally {
+            raw.close();
+          }
           const img = ctx.getImageData(0, 0, doc.width, doc.height);
-          const t = transform(profileOf(state.source), profileOf(state.target));
+          const t = transform(source, target);
           applyTransform(img.data, t);
           ctx.putImageData(img, 0, 0);
-          const blob = await encodeCanvas(canvas, { format: opts.format, quality: opts.quality });
+          const encoded = await encodeCanvas(canvas, { format, quality: qualityValue });
+          const blob = await tagCanvasOutput(encoded, target);
           const base = stripExt(baseName(doc.file?.name || "image")) || "image";
-          const ext = opts.format === "jpeg" ? "jpg" : "png";
-          download(blob, `${base}-${state.target}.${ext}`);
-          ws.status.done(`已导出 ${formatBytes(blob.size)} · ${profileOf(state.target).label}`);
+          const ext = format === "jpeg" ? "jpg" : "png";
+          download(blob, `${base}-${target.key}.${ext}`);
+          ws.status.done(`已导出 ${formatBytes(blob.size)} · ${target.label}`);
         } catch (err) {
           ws.toast(`转换失败：${err.message || err}`, { type: "error", ttl: 5000 });
           ws.status.error("转换失败");
         } finally {
-          runBtn.disabled = false;
+          busy = false;
+          sync();
         }
       });
 
+      runBtn.dataset.ownState = "true";
       const againBtn = ghostBtn("重新读源图", () => readSource());
 
       const onImage = () => readSource();
@@ -189,6 +214,7 @@ export function colorSpacePanel(ws) {
           ),
         ],
         dispose() {
+          revision++;
           off1();
           off2();
         },

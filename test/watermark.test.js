@@ -15,6 +15,9 @@ function stubCtx() {
     translate(x, y) {
       this.calls.push({ t: "translate", x, y });
     },
+    scale(x, y) {
+      this.calls.push({ t: "scale", x, y });
+    },
     rotate(r) {
       this.calls.push({ t: "rotate", r });
     },
@@ -106,5 +109,24 @@ test("预设与色板结构完整", () => {
   assert.equal(COLORS.length, 4);
   for (const p of PRESETS) {
     assert.ok(p.u >= 0 && p.u <= 1 && p.v >= 0 && p.v <= 1);
+  }
+});
+
+test("单次旋转水印在右下角完整可见，过长时统一等比缩小", () => {
+  for (const [W, H] of [[801, 503], [301, 505], [160, 640]]) {
+    for (const rotate of [-90, -20, 0, 35, 90]) {
+      for (const size of [0.045, 0.2]) {
+        const mark = { ...DEFAULT, text: "仅供内部评审使用".repeat(3), u: 0.8, v: 0.9, rotate, size };
+        const ctx = stubCtx();
+        const b = measureWatermark(ctx, mark, W, H);
+        assert.ok(b.x > 0 && b.y > 0 && b.x + b.w < W && b.y + b.h < H);
+        drawWatermark(ctx, mark, W, H);
+        const at = ctx.calls.find(c => c.t === "translate");
+        assert.equal(at.x, b.x + b.w / 2);
+        assert.equal(at.y, b.y + b.h / 2);
+        const shrink = ctx.calls.find(c => c.t === "scale");
+        if (b.scale < 1) assert.ok(shrink && shrink.x === b.scale && shrink.y === b.scale);
+      }
+    }
   }
 });

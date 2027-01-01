@@ -8,7 +8,7 @@ export function createImportQueue(decode = decodeImage) {
   let session = new AbortController();
   let tail = Promise.resolve();
 
-  function add(files, { prepare, progress, failed, remaining, maxBytes = Infinity } = {}) {
+  function add(files, { prepare, prepareFile, progress, failed, remaining, maxBytes = Infinity } = {}) {
     const list = Array.from(files);
     const { signal } = session;
     const job = tail.then(async () => {
@@ -39,12 +39,14 @@ export function createImportQueue(decode = decodeImage) {
           progress?.(index + 1, list.length);
           try {
             if (file.size > maxBytes) throw new Error("文件过大，请先缩小图片");
-            const image = await decode(file);
+            const sourceFile = prepareFile ? await prepareFile(file) : file;
+            if (signal.aborted) return null;
+            const image = await decode(sourceFile);
             if (signal.aborted) {
               releaseSource(image.source);
               return null;
             }
-            images.push({ ...image, file });
+            images.push({ ...image, file: sourceFile });
           } catch (error) {
             if (signal.aborted) return null;
             failed?.(file, error);

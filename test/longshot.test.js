@@ -130,6 +130,17 @@ test("findOverlap：造一个已知重叠 12 行的第二张", () => {
   assert.ok(found.content >= MIN_CONTENT);
 });
 
+test("重复行有多个候选：容差内仍取误差最小者，误差相同则少裁", () => {
+  const shot = makeShot(32, 120, y => stripes(y % 30));
+  const sig = signature(shot.data, 32, 120, 16);
+  const find = verify => findOverlap(sig, sig, {
+    hA: 120, hB: 120, cols: 16, minOverlap: 0.1, maxOverlap: 0.9, verify,
+  });
+  assert.equal(find(dy => dy === 90 ? 0 : 1).dy, 90);
+  assert.equal(find(dy => dy === 30 ? 1 : 0.5).dy, 60);
+  assert.equal(find(() => 0).dy, 30);
+});
+
 test("findOverlap：verify 复核不过就换下一个候选", () => {
   const period = 30;
   const shot = makeShot(32, 120, (y) => stripes(y % period));

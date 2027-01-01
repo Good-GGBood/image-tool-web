@@ -38,7 +38,7 @@ export function barcodePanel(ws) {
         // 码制（Code 128 / EAN-13）与导出格式是两件事，各存一个字段
         symbology: BC_DEFAULT.format,
         outFormat: "png",
-        spot: "bottom",
+        spot: ws.doc ? "bottom" : "none",
         width: 62,
         height: 22,
         pad: 10,
@@ -48,6 +48,12 @@ export function barcodePanel(ws) {
         quality: 0.92,
       };
       const stats = el("div.stats");
+      let exporting = false;
+      const moduleSize = slider({
+        min: 2, max: 16, value: 4,
+        format: value => value + " px", onInput: () => refresh(),
+      });
+      const moduleField = field("每格宽度", moduleSize.input, moduleSize.out);
 
       const textInput = el("textarea.qr-text", {
         rows: 2,
@@ -170,8 +176,8 @@ export function barcodePanel(ws) {
         const quietModules = opts.spot === "none" ? Math.max(quiet, 10) : quiet;
         const want = opts.spot === "none" ? 0 : Math.round(w * (opts.width / 100));
         const byWidth = want > 0 ? Math.floor(want / (code.modules + quietModules * 2)) : 0;
-        // 纯出条码时没有「画宽」可依，按模块宽 4px 起算，够清楚又不至于过大
-        const module = Math.max(1, byWidth || (opts.spot === "none" ? 4 : 1));
+        // 独立出码使用用户选择的整数模块宽度。
+        const module = opts.spot === "none" ? moduleSize.input.valueAsNumber : Math.max(1, byWidth);
         const size = barcodeSize(code, {
           module,
           quiet: quietModules,
@@ -193,31 +199,50 @@ export function barcodePanel(ws) {
         return { x: Math.round((w - side) / 2), y: h - size.height - (gap || 0) - inset };
       }
 
+      const noRoom = "底图容不下完整条码，请换大图或选择「只出条码」。";
+      function fits(code, w, h) {
+        if (opts.spot === "none") return true;
+        const {size} = metrics(code, w, h);
+        const {x, y} = spotAt(size, w, h, 0);
+        return x >= 0 && y >= 0 && x + size.width <= w && y + size.height <= h;
+      }
+
+      const relativeField = field("画宽", width.input, width.out);
       function refresh() {
+        const standalone = opts.spot === "none";
+        moduleField.hidden = !standalone;
+        relativeField.hidden = standalone;
         const box = current();
-        if (!ws.doc) {
-          stats.replaceChildren(statRow("提示", "先选一张图片"));
+        saveBtn.disabled = exporting || !!box.error || (!standalone && !ws.doc);
+        if (!ws.doc && !standalone) {
+          stats.replaceChildren(statRow("提示", "先选一张图片，或改用独立出码"));
           ws.render();
           return;
         }
-        const src = outputSize(ws.state);
+        const src = ws.doc ? outputSize(ws.state) : {width:0, height:0};
         if (box.error) {
           stats.replaceChildren(
-            statRow("原尺寸", `${src.width} × ${src.height}`),
+            ...(standalone ? [] : [statRow("原尺寸", `${src.width} × ${src.height}`)]),
             statRow("内容", box.error),
           );
           ws.render();
           return;
         }
+        if (!fits(box.code, src.width, src.height)) {
+          saveBtn.disabled = true;
+          stats.replaceChildren(statRow("尺寸不足", noRoom));
+          ws.render();
+          return;
+        }
         const m = metrics(box.code, src.width, src.height);
         const rows = [
-          statRow("原尺寸", `${src.width} × ${src.height}`),
+          ...(standalone ? [] : [statRow("原尺寸", `${src.width} × ${src.height}`)]),
           statRow("条码", describe(box.code)),
           statRow(opts.spot === "none" ? "输出尺寸" : "贴上去多大", `${m.size.width} × ${m.size.height}px`),
           statRow("一格", `${m.module}px · 静区 ${m.quiet} 格`),
         ];
         if (m.module < 2) {
-          rows.push(statRow("提醒", "一格不到 2 像素，印出来可能扫不动，调小「画宽」或改用更短的编号"));
+          rows.push(statRow("提醒", "每格不足 2 像素。请调大画宽，或换更宽的底图。"));
         }
         stats.replaceChildren(...rows);
         ws.render();
@@ -228,7 +253,8 @@ export function barcodePanel(ws) {
         const box = current();
         const src = currentCanvas(ws, PREVIEW_EDGE);
         const c = ws.canvas;
-        if (box.error) {
+        const target = outputSize(ws.state);
+        if (box.error || !fits(box.code, target.width, target.height)) {
           // 内容编不出来时只画原图，别把预览整块留空
           const kk = Math.min(1, (ws.stage.clientWidth - 40) / src.width, (ws.stage.clientHeight - 40) / src.height);
           c.width = Math.max(1, Math.round(src.width * kk));
@@ -275,13 +301,14 @@ export function barcodePanel(ws) {
       };
 
       const saveBtn = primaryBtn("导出", async () => {
-        if (!ws.doc) return;
+        if (exporting || (!ws.doc && opts.spot !== "none")) return;
         const box = current();
         if (box.error) {
           ws.toast(box.error, { type: "error", ttl: 4000 });
           return;
         }
         const fmt = opts.outFormat;
+        exporting = true;
         saveBtn.disabled = true;
         ws.status.show("正在画条码…");
         try {
@@ -289,6 +316,7 @@ export function barcodePanel(ws) {
           const src = opts.spot === "none" ? null : currentCanvas(ws);
           const w = src ? src.width : 0;
           const h = src ? src.height : 0;
+          if (!fits(code, w, h)) throw new Error(noRoom);
           const m = metrics(code, w, h);
           const outW = src ? w : m.size.width;
           const outH = src ? h : m.size.height;
@@ -311,7 +339,7 @@ export function barcodePanel(ws) {
             dark: opts.dark,
             light: src ? opts.light : null,
           });
-          const base = stripExt(baseName(ws.doc.file?.name || "image")) || "image";
+          const base = stripExt(baseName(ws.doc?.file?.name || "image")) || "image";
           const filename = `${base}-barcode.${EXT[fmt]}`;
           const blob = await encodeCanvas(canvas, { format: fmt, quality: opts.quality });
           download(blob, filename);
@@ -320,7 +348,8 @@ export function barcodePanel(ws) {
           ws.toast(`导出失败：${err.message}`, { type: "error" });
           ws.status.error("条码导出失败");
         } finally {
-          saveBtn.disabled = false;
+          exporting = false;
+          refresh();
         }
       });
 
@@ -330,17 +359,20 @@ export function barcodePanel(ws) {
         refresh();
       });
 
+      saveBtn.dataset.ownState = "true";
       const onImage = () => refresh();
       const off1 = ws.on("load", onImage);
       const off2 = ws.on("select", onImage);
+      const offDocs = ws.on("docs", onImage);
 
       refresh();
 
       return {
+        keepOnDocChange: true,
         nodes: [
           group("内容", textInput, hint("Code 128 放得下字母、数字和常用符号；EAN-13 只放数字，填 12 位会自动补校验位。")),
           group("码制", fmtSeg),
-          group("位置", spotSeg, field("画宽", width.input, width.out)),
+          group("位置", spotSeg, relativeField, moduleField),
           group(
             "样子",
             field("条高", barHeight.input, barHeight.out),
@@ -357,6 +389,7 @@ export function barcodePanel(ws) {
         dispose() {
           off1();
           off2();
+          offDocs();
           ws.drawCustom = null;
           ws.render();
         },

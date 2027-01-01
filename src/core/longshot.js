@@ -121,7 +121,8 @@ export function bandContent(sig, row0, rows, cols) {
  *
  * 候选不是只有一个：签名（按列的亮度均值）对线性渐变是尺度无关的，
  * 同一段渐变能被好几种位移解释成"完美相关"。所以这里返回**一串**候选（分数接近、内容够），
- * 按位移从小到大排；给了 `verify(dy) → 像素差` 就逐个复核，取第一个过线的。
+ * 按位移从小到大排；有像素复核时优先使用像素误差最小的候选。
+ * 复核结果相同时保留较小的重叠，避免删除更多页面内容。
  * @returns {{dy:number, score:number, pnr:number, overlap:number, content:number, diff:number|null} | null}
  */
 export function findOverlap(sigA, sigB, opts) {
@@ -166,13 +167,18 @@ export function findOverlap(sigA, sigB, opts) {
     return { dy, score: maxScore, pnr, overlap: dy / Math.min(hA, usable), content, diff: null };
   }
 
-  // 小的位移优先：内容重复（聊天列表、代码行）时等高分会给好几个解，
-  // 挑大的那个等于凭空删掉一截页面；少删永远比多删安全。
+  // Candidates are ordered by overlap. The earliest exact match is safe to
+  // return immediately. A different candidate can beat a merely close match.
   if (typeof opts.verify === "function") {
-    for (const c of cands) {
-      const diff = opts.verify(c.dy);
-      if (diff != null && diff <= MAX_DIFF) return { ...c, diff };
+    let closest = null;
+    for (const candidate of cands) {
+      const diff = opts.verify(candidate.dy);
+      if (diff === 0) return { ...candidate, diff };
+      if (diff != null && diff <= MAX_DIFF && (!closest || diff < closest.diff)) {
+        closest = { ...candidate, diff };
+      }
     }
+    if (closest) return closest;
     // 复核全不过：报最高分的那个（上层据 diff 判失败），别装作接上了
     let best = cands[0];
     for (const c of cands) if (c.score > best.score) best = c;

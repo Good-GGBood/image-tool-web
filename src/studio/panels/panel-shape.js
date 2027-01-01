@@ -46,7 +46,7 @@ export function shapePanel(ws) {
       });
 
       const color = el("input.color-input", {
-        type: "color",
+        type: "color", "aria-label": "自定义裁切底色",
         value: sh.background || lastColor,
         oninput: () => {
           lastColor = color.value;

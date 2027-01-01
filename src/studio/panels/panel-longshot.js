@@ -6,14 +6,14 @@
 //   longshot  纯竖直滚动：宽度必须一致、位移是整数行、重叠按签名找 + 逐像素复核
 //
 // 检测在降采样副本上做（宽度 ≤900，签名只要这个精度），导出用原图：
-// 重叠行数按 scale 换回原分辨率，所以出来的长图是原尺寸，不是缩略图。
+// 宽图先找出候选位置，再用保留原始行号的像素重新定位接缝。
 //
 // 粘性导航条不猜：给一个「每张顶部裁掉多少」，只作用于第 2 张及以后。
 
 import { el } from "../../ui/dom.js";
 import { encodeCanvas, makeCanvas, ctx2d } from "../../core/encode.js";
 import { formatBytes } from "../../core/format.js";
-import { MAX_CROP, MIN_OVERLAP, detectChrome, normalize, plan, stitchShots } from "../../core/longshot.js";
+import { MAX_CROP, MIN_OVERLAP, detectChrome, plan, seamDiff, stitchShots } from "../../core/longshot.js";
 import { field, formatSeg, ghostBtn, group, hint, primaryBtn, slider, statRow } from "../controls.js";
 import { download } from "../workspace.js";
 
@@ -40,6 +40,8 @@ export function longshotPanel(ws) {
       const chromeHost = el("div.stats");
       const note = el("div.hint");
       let report = null;
+      let outputLayout = null;
+      let busy = false;
       let shots = [];
       let suggest = { height: 0 };
 
@@ -69,6 +71,8 @@ export function longshotPanel(ws) {
       /** 检测：缩到 EDGE 宽做签名，重叠行数记下来 */
       function analyse() {
         const docs = ws.docs;
+        outputLayout = null;
+        saveBtn.disabled = true;
         if (docs.length < 2) {
           report = null;
           shots = [];
@@ -76,6 +80,18 @@ export function longshotPanel(ws) {
           seamHost.replaceChildren();
           chromeHost.replaceChildren();
           note.textContent = "";
+          drawPreview();
+          return;
+        }
+        const mismatch = docs.findIndex((doc) => doc.width !== docs[0].width);
+        if (mismatch !== -1) {
+          shots = [];
+          report = { failed: true, reason: "width", index: mismatch };
+          suggest = { height: 0 };
+          paintReport();
+          stats.append(statRow("尺寸", "第 1 张宽 " + docs[0].width + " px，第 "
+            + (mismatch + 1) + " 张宽 " + docs[mismatch].width + " px"));
+          paintChrome();
           drawPreview();
           return;
         }
@@ -87,6 +103,21 @@ export function longshotPanel(ws) {
           shots,
           { ...opts, cropTop: Math.round(opts.cropTop * k) },
         );
+        if (!report.failed) {
+          const sizes = docs.map(({ width, height }) => ({ width, height }));
+          if (k < 1) {
+            const strips = docs.map(readOriginalRows);
+            report.seams = report.seams.map((seam) => {
+              const previous = docs[seam.index - 1];
+              const next = docs[seam.index];
+              return refineSeam(seam, strips[seam.index - 1], strips[seam.index],
+                previous.height, next.height, k, opts.cropTop);
+            });
+          }
+          report.overlaps = report.seams.map((seam) => seam.dy);
+          outputLayout = plan(sizes, report.overlaps, { cropTop: opts.cropTop });
+          saveBtn.disabled = busy;
+        }
         paintReport();
         paintChrome();
         drawPreview();
@@ -122,19 +153,18 @@ export function longshotPanel(ws) {
           note.textContent = "接不了就不接 —— 宁可让你看见原因，也不给一张错的拼图。";
           return;
         }
-        const lay = fullLayout();
+        const lay = outputLayout;
         stats.replaceChildren(
           statRow("张数", String(shots.length)),
           statRow("输出", `${lay.width} × ${lay.height}`),
-          statRow("重叠", report.overlaps.join(" / ") + " px（降采样）"),
+          statRow("重叠", report.overlaps.join(" / ") + " px（原图）"),
         );
         seamHost.replaceChildren();
-        const k = shots[0].scale;
         report.seams.forEach((s) => {
           seamHost.append(
             statRow(
               `接缝 ${s.index}`,
-              `${Math.round(s.dy / k)} px · 重叠 ${(s.overlap * 100).toFixed(0)}% · 相关 ${s.score.toFixed(3)} · 差 ${s.diff.toFixed(1)}`,
+              `${s.dy} px · 重叠 ${(s.overlap * 100).toFixed(0)}% · 相关 ${s.score.toFixed(3)} · 差 ${s.diff.toFixed(1)}`,
             ),
           );
         });
@@ -143,18 +173,16 @@ export function longshotPanel(ws) {
           : "如果每张顶部都带着同一条导航栏，把「顶部裁掉」调大 —— 它只作用于第 2 张及以后。";
       }
 
-      /** 原分辨率下的接法：重叠行数按 scale 换回来，cropTop 本来就在原图坐标系里 */
-      function fullLayout() {
-        const sizes = ws.docs.map((d) => ({ width: d.width, height: d.height }));
-        const k = shots[0].scale;
-        const overlaps = report.overlaps.map((dy) => Math.round(dy / k));
-        return plan(sizes, overlaps, { cropTop: opts.cropTop });
-      }
-
       function drawPreview() {
+        const docs = ws.docs;
+        if (!shots.length) {
+          ws.drawCustom = null;
+          ws.render();
+          return;
+        }
+        const lay = outputLayout || plan(docs.map(({ width, height }) => ({ width, height })),
+          [], { cropTop: opts.cropTop });
         ws.drawCustom = () => {
-          if (!shots.length) return;
-          const lay = report && !report.failed ? report.layout : plan(shots.map((s) => ({ width: s.width, height: s.height })), shots.slice(1).map(() => 0), { cropTop: Math.round(opts.cropTop * shots[0].scale) });
           if (!lay.height) return;
           const boxW = Math.max(80, ws.stage.clientWidth - 40);
           const boxH = Math.max(80, ws.stage.clientHeight - 40);
@@ -166,10 +194,10 @@ export function longshotPanel(ws) {
           c.style.height = `${c.height}px`;
           const ctx = c.getContext("2d");
           ctx.clearRect(0, 0, c.width, c.height);
-          shots.forEach((s, i) => {
+          docs.forEach((s, i) => {
             const f = lay.frames[i];
             if (!f) return;
-            ctx.drawImage(s.canvas, 0, f.srcY, s.width, f.h, 0, f.y * k, s.width * k, f.h * k);
+            ctx.drawImage(s.source, 0, f.srcY, s.width, f.h, 0, f.y * k, s.width * k, f.h * k);
           });
           if (report && !report.failed) {
             ctx.strokeStyle = "rgba(255,180,84,0.9)";
@@ -192,9 +220,10 @@ export function longshotPanel(ws) {
           ws.toast("还没接上 —— 先看右侧说明", { type: "error" });
           return;
         }
+        busy = true;
         saveBtn.disabled = true;
         try {
-          const lay = fullLayout();
+          const lay = outputLayout;
           const canvas = makeCanvas(lay.width, lay.height);
           const ctx = ctx2d(canvas);
           // 先铺白：JPEG 没有透明通道，屏幕截图本身也是不透明的
@@ -205,23 +234,28 @@ export function longshotPanel(ws) {
             if (!f) return;
             ctx.drawImage(d.source, 0, f.srcY, d.width, f.h, 0, f.y, d.width, f.h);
           });
-          const blob = await encodeCanvas(canvas, { format: out.format, quality: out.quality });
+          const { format, quality } = out;
           const base = (ws.docs[0]?.file?.name || "longshot").replace(/\.[^.]+$/, "");
-          download(blob, `${base}-long.${out.format === "jpeg" ? "jpg" : out.format}`);
+          const blob = await encodeCanvas(canvas, { format, quality });
+          download(blob, `${base}-long.${format === "jpeg" ? "jpg" : format}`);
           ws.status.done(`已导出 ${lay.width}×${lay.height} · ${formatBytes(blob.size)}`);
+        } catch (err) {
+          ws.toast(`长图导出失败：${err.message || err}`, { type: "error" });
+          ws.status.error("长图导出失败");
         } finally {
-          saveBtn.disabled = false;
+          busy = false;
+          saveBtn.disabled = !outputLayout;
         }
       });
+      saveBtn.dataset.ownState = "true";
 
       const copyBtn = ghostBtn("复制接缝读数", async () => {
         if (!report || report.failed) {
           ws.toast("还没有可复制的读数", { type: "error" });
           return;
         }
-        const k = shots[0].scale;
         const text = report.seams
-          .map((s) => `接缝 ${s.index}: dy=${Math.round(s.dy / k)}px 重叠=${(s.overlap * 100).toFixed(0)}% 相关=${s.score.toFixed(3)} pnr=${s.pnr.toFixed(3)} diff=${s.diff.toFixed(1)}`)
+          .map((s) => `接缝 ${s.index}: dy=${s.dy}px 重叠=${(s.overlap * 100).toFixed(0)}% 相关=${s.score.toFixed(3)} pnr=${s.pnr.toFixed(3)} diff=${s.diff.toFixed(1)}`)
           .join("\n");
         try {
           await navigator.clipboard.writeText(text);
@@ -256,7 +290,43 @@ export function longshotPanel(ws) {
   };
 }
 
-/** 一张图的降采样副本：宽度压到 EDGE 以内，签名与预览共用 */
+// Preserve every original row in a narrow strip. Sample horizontal detail
+// only, so small differences between candidate row offsets stay visible.
+const STRIP_WIDTH = 128;
+function readOriginalRows(doc) {
+  const canvas = makeCanvas(STRIP_WIDTH, doc.height);
+  const ctx = ctx2d(canvas);
+  ctx.drawImage(doc.source, 0, 0, STRIP_WIDTH, doc.height);
+  const pixels = ctx.getImageData(0, 0, STRIP_WIDTH, doc.height).data;
+  canvas.width = canvas.height = 1;
+  return pixels;
+}
+
+function refineSeam(seam, previous, next, previousHeight, nextHeight, scale, cropTop) {
+  const start = Math.min(cropTop, nextHeight - 1);
+  const previousCrop = seam.index > 1 ? Math.min(cropTop, previousHeight - 1) : 0;
+  const available = Math.min(previousHeight - previousCrop - 1, nextHeight - start);
+  if (available < 1) return seam;
+  const guess = Math.max(1, Math.min(available, Math.round(seam.dy / scale)));
+  const radius = Math.ceil(1 / scale);
+  const difference = (rows) => seamDiff(previous, next, STRIP_WIDTH,
+    previousHeight - rows, start, rows, STRIP_WIDTH);
+  let dy = guess;
+  let diff = difference(guess);
+  for (let step = 1; step <= radius && diff > 0; step++) {
+    for (const candidate of [guess - step, guess + step]) {
+      if (candidate < 1 || candidate > available) continue;
+      const nextDiff = difference(candidate);
+      if (nextDiff < diff) {
+        dy = candidate;
+        diff = nextDiff;
+      }
+    }
+  }
+  return { ...seam, dy, diff, overlap: dy / Math.min(previousHeight, nextHeight - start) };
+}
+
+/** 把宽度压到 EDGE 以内，先用缩图查找重叠的大致位置。 */
 function sampleOf(doc) {
   const k = Math.min(1, EDGE / Math.max(1, doc.width));
   const w = Math.max(1, Math.round(doc.width * k));
@@ -265,5 +335,6 @@ function sampleOf(doc) {
   const ctx = ctx2d(canvas);
   ctx.drawImage(doc.source, 0, 0, doc.width, doc.height, 0, 0, w, h);
   const data = ctx.getImageData(0, 0, w, h).data;
-  return { canvas, data, width: w, height: h, scale: k };
+  canvas.width = canvas.height = 1;
+  return { data, width: w, height: h, scale: k };
 }

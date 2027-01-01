@@ -18,6 +18,16 @@ export function maskPanel(ws) {
     build() {
       // 不能 const：撤销会把 ws.mask 整个换成快照里的新对象，缓存住就一直在改旧对象
       let mask = ws.mask;
+      // One drag yields many sampled segments. Never evict earlier work to make room.
+      let warned = false;
+      const canAppend = () => {
+        if (mask.strokes.length < MAX_STROKES) return true;
+        if (!warned) {
+          warned = true;
+          ws.toast("已达到笔段上限，已保留之前的编辑。请撤销部分操作，或导出后重新打开继续。", { ttl: 5000 });
+        }
+        return false;
+      };
       let painting = null; // 正在拖的那一笔
       let cursor = null; // 笔刷指示圆的位置（画布坐标）
       let fmt = "jpeg";
@@ -128,13 +138,14 @@ export function maskPanel(ws) {
       };
 
       const onDown = (e) => {
+        warned = false;
         if (!ws.doc || e.button !== 0) return;
         const p = toNorm(e);
         if (!p) return;
         const stroke = clampStroke({ x0: p.x, y0: p.y, x1: p.x, y1: p.y, r: brush, feather, erase });
         if (!stroke) return;
+        if (!canAppend()) return;
         mask.strokes.push(stroke);
-        if (mask.strokes.length > MAX_STROKES) mask.strokes.shift();
         painting = stroke;
         cursor = p;
         try {
@@ -160,6 +171,7 @@ export function maskPanel(ws) {
         const dy = p.y - painting.y1;
         if (Math.hypot(dx, dy) < Math.max(0.004, brush * 0.35)) return;
         const next = clampStroke({ x0: painting.x1, y0: painting.y1, x1: p.x, y1: p.y, r: brush, feather, erase });
+        if (next && !canAppend()) return;
         painting = next;
         if (next) mask.strokes.push(next);
         ws.renderSoon();
@@ -252,7 +264,7 @@ export function maskPanel(ws) {
           ? Math.round(maskCoverage(rasterizeMask(mask, Math.min(320, out.width), Math.min(320, out.height))) * 100)
           : 0;
         stats.replaceChildren(
-          statRow("笔画", `${mask.strokes.length} 笔（最多 ${MAX_STROKES}）`),
+          statRow("笔段", `${mask.strokes.length} 段（上限 ${MAX_STROKES}）${mask.strokes.length >= MAX_STROKES ? " · 已满" : ""}`),
           statRow("作用范围", isIdentity(mask) ? "全都不作用" : `约 ${cover}% 的像素`),
           statRow("边界", mask.invert ? "反过来：只保留没刷的" : "刷过的地方"),
           statRow("输出尺寸", `${out.width} × ${out.height}`),

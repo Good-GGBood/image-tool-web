@@ -16,6 +16,16 @@ export function liquifyPanel(ws) {
     build() {
       // 不能 const：撤销会把 ws.liquify 换成快照里的新对象
       let lq = ws.liquify;
+      // One drag yields many sampled segments. Never evict earlier work to make room.
+      let warned = false;
+      const canAppend = () => {
+        if (lq.strokes.length < MAX_STROKES) return true;
+        if (!warned) {
+          warned = true;
+          ws.toast("已达到笔段上限，已保留之前的编辑。请撤销部分操作，或导出后重新打开继续。", { ttl: 5000 });
+        }
+        return false;
+      };
       let painting = null;
       let cursor = null;
       let fmt = "jpeg";
@@ -113,12 +123,12 @@ export function liquifyPanel(ws) {
 
       const push = (stroke) => {
         if (!stroke) return;
+        if (!canAppend()) return;
         lq.strokes.push(stroke);
-        // 超上限丢最早的那笔，而不是拒绝新的：手一直推时该保的是刚做的事
-        while (lq.strokes.length > MAX_STROKES) lq.strokes.shift();
       };
 
       const onDown = (e) => {
+        warned = false;
         if (!ws.doc || e.button !== 0) return;
         const p = toNorm(e);
         if (!p) return;
@@ -253,7 +263,7 @@ export function liquifyPanel(ws) {
         const out = outputSize(ws.state);
         const label = MODES.find(([k]) => k === mode)?.[1] ?? "推挤";
         stats.replaceChildren(
-          statRow("笔画", `${lq.strokes.length} 笔（最多 ${MAX_STROKES}）`),
+          statRow("笔段", `${lq.strokes.length} 段（上限 ${MAX_STROKES}）${lq.strokes.length >= MAX_STROKES ? " · 已满" : ""}`),
           statRow("当前笔刷", `${Math.round(brush * 100)}% · ${label} · ${strength}%`),
           statRow("状态", isIdentity(lq) ? "还没推过" : "已经推过，导出才按全分辨率算"),
           statRow("输出尺寸", `${out.width} × ${out.height}`),

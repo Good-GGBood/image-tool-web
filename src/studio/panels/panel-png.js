@@ -15,7 +15,7 @@ const SQUEEZE_NOTE =
 export function pngPanel(ws) {
   return {
     title: "PNG 瘦身",
-    desc: "同一张图重编码几遍，把体积摆出来。哪一档合算就点哪一行。",
+    desc: "把当前画布的重编码档位与浏览器标准 PNG 比较，也可以核对所选档与导入文件的实际体积差。",
     build() {
       /** { size:"W × H", original:number(字节), rows:[{key,label,size,blob}] } */
       let result = null;
@@ -51,7 +51,7 @@ export function pngPanel(ws) {
             {},
             el("span", { text: "档位" }),
             el("span", { text: "体积" }),
-            el("span", { text: "变化" })
+            el("span", { text: "较基准" })
           ),
           ...result.rows.map((r) => {
             const node = el(
@@ -72,7 +72,7 @@ export function pngPanel(ws) {
               el("span.png-row-size", { text: formatBytes(r.size) }),
               // el() 的 class 属性是整串覆盖，涨跌色只能写进 tag
               el(`span.png-row-delta${r.size < base ? ".is-good" : r.size > base ? ".is-bad" : ""}`, {
-                text: formatPct(r.size / base - 1),
+                text: (r.size > base ? "+" : "") + formatPct(r.size / base - 1),
               })
             );
             return node;
@@ -86,9 +86,14 @@ export function pngPanel(ws) {
           stats.replaceChildren(statRow("提示", ws.doc ? "点击「重新算一遍」进行比较" : "先选一张图片"));
           return;
         }
+        const importedBytes = ws.doc?.file?.size || 0;
+        const change = !importedBytes || row.size === importedBytes ? "不变"
+          : (row.size > importedBytes ? "增加 " : "减少 ") + formatPct(Math.abs(row.size / importedBytes - 1));
         stats.replaceChildren(
-          statRow("原图", formatBytes(result.original)),
+          ...(importedBytes ? [statRow("导入文件", formatBytes(importedBytes))] : []),
+          statRow("标准 PNG 基准", formatBytes(result.original)),
           statRow("选中档", `${row.label} · ${formatBytes(row.size)}`),
+          ...(importedBytes ? [statRow("较导入文件", change)] : []),
           statRow("输出尺寸", result.size)
         );
       }

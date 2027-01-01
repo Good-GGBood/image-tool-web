@@ -30,11 +30,22 @@ export function measureWatermark(ctx, opts, W, H) {
   const fontSize = fontFor(opts.size, W);
   ctx.save();
   ctx.font = fontSpec(fontSize);
-  const tw = ctx.measureText(text).width;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  const ink = ctx.measureText(text);
   ctx.restore();
-  const w = Math.max(1, tw);
-  const h = Math.max(1, fontSize * 1.2);
-  return { x: opts.u * W - w / 2, y: opts.v * H - h / 2, w, h, fontSize };
+  const rad = clamp(opts.rotate, -90, 90) * Math.PI / 180;
+  const c = Math.abs(Math.cos(rad)), r = Math.abs(Math.sin(rad));
+  // 中心对齐时分别考虑字形左右伸出和基线两侧的墨迹。
+  const halfX = Math.max(0.5, ink.width / 2, ink.actualBoundingBoxLeft || 0, ink.actualBoundingBoxRight || 0);
+  const halfY = Math.max(0.5, fontSize * 0.65, ink.actualBoundingBoxAscent || 0, ink.actualBoundingBoxDescent || 0);
+  const rx = halfX * c + halfY * r, ry = halfX * r + halfY * c;
+  const pad = Math.min(W, H) * 0.02;
+  const scale = opts.tile ? 1 : Math.min(1, (W - 2 * pad) / (2 * rx), (H - 2 * pad) / (2 * ry));
+  const w = 2 * rx * scale, h = 2 * ry * scale;
+  const cx = opts.tile ? opts.u * W : clamp(opts.u * W, w / 2 + pad, W - w / 2 - pad);
+  const cy = opts.tile ? opts.v * H : clamp(opts.v * H, h / 2 + pad, H - h / 2 - pad);
+  return { x: cx - w / 2, y: cy - h / 2, w, h, fontSize, scale };
 }
 
 function fontFor(size, W) {
@@ -79,8 +90,10 @@ export function drawWatermark(ctx, opts, W, H) {
       }
     }
   } else {
-    ctx.translate(opts.u * W, opts.v * H);
+    const box = measureWatermark(ctx, opts, W, H);
+    ctx.translate(box.x + box.w / 2, box.y + box.h / 2);
     ctx.rotate(rad);
+    if (box.scale < 1) ctx.scale(box.scale, box.scale);
     ctx.fillText(text, 0, 0);
   }
   ctx.restore();

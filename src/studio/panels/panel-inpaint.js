@@ -17,6 +17,16 @@ export function inpaintPanel(ws) {
     build() {
       // 不能 const：撤销会把 ws.inpaint 换成快照里的新对象
       let ip = ws.inpaint;
+      // One drag yields many sampled segments. Never evict earlier work to make room.
+      let warned = false;
+      const canAppend = () => {
+        if (ip.strokes.length < MAX_STROKES) return true;
+        if (!warned) {
+          warned = true;
+          ws.toast("已达到笔段上限，已保留之前的编辑。请撤销部分操作，或导出后重新打开继续。", { ttl: 5000 });
+        }
+        return false;
+      };
       let painting = null;
       let cursor = null;
       let fmt = "jpeg";
@@ -116,12 +126,12 @@ export function inpaintPanel(ws) {
 
       const push = (stroke) => {
         if (!stroke) return;
+        if (!canAppend()) return;
         ip.strokes.push(stroke);
-        // 超上限丢最早的那笔，而不是拒绝新的：手一直刷时该保的是刚做的事
-        while (ip.strokes.length > MAX_STROKES) ip.strokes.shift();
       };
 
       const onDown = (e) => {
+        warned = false;
         if (!ws.doc || e.button !== 0) return;
         const p = toNorm(e);
         if (!p) return;
@@ -253,7 +263,7 @@ export function inpaintPanel(ws) {
         const out = outputSize(ws.state);
         const label = MODES.find(([k]) => k === mode)?.[1] ?? "平滑补";
         stats.replaceChildren(
-          statRow("刷过", `${ip.strokes.length} 笔（最多 ${MAX_STROKES}）`),
+          statRow("刷过", `${ip.strokes.length} 段（上限 ${MAX_STROKES}）${ip.strokes.length >= MAX_STROKES ? " · 已满" : ""}`),
           statRow("当前笔刷", `${Math.round(brush * 100)}% · ${label} · 补 ${ip.blend}%`),
           statRow("状态", isIdentity(ip) ? "还没刷过" : "已经刷过，导出才按全分辨率算"),
           statRow("输出尺寸", `${out.width} × ${out.height}`),

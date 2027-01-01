@@ -1,6 +1,7 @@
 // 缩放：真正换采样核的重采样，不是 drawImage 双线性。
 // 与裁剪面板里的「输出尺寸」不同：那个只是改画布格子，paint 里还是 drawImage。
 
+import { HARD_MAX_PIXELS } from "../../core/decode.js";
 import { outputSize } from "../../core/transform.js";
 import { METHODS, DEFAULT, resizeCanvas, targetSize } from "../../core/resize.js";
 import { encodeCanvas } from "../../core/encode.js";
@@ -33,17 +34,25 @@ export function resizePanel(ws) {
       const wInput = el("input", {
         type: "number", min: "1", max: "20000", value: "",
         placeholder: "自动",
-        oninput: () => { opts.w = Math.max(0, Number(wInput.value) || 0); if (opts.w) opts.h = 0; draw("w"); refresh(); },
+        oninput: () => editSide("w", wInput),
       });
       const hInput = el("input", {
         type: "number", min: "1", max: "20000", value: "",
         placeholder: "自动",
-        oninput: () => { opts.h = Math.max(0, Number(hInput.value) || 0); if (opts.h) opts.w = 0; draw("h"); refresh(); },
+        oninput: () => editSide("h", hInput),
       });
+
+      function editSide(key, input) {
+        opts.edge = opts.w = opts.h = 0;
+        if (input.validity.valid && input.value) opts[key] = input.valueAsNumber;
+        edgeChips.set(input.value || input.validity.badInput ? null : 0);
+        draw(key);
+        refresh();
+      }
 
       const edgeChips = chips(EDGES, 0, (edge) => {
         opts.edge = Number(edge);
-        if (opts.edge) { opts.w = 0; opts.h = 0; wInput.value = ""; hInput.value = ""; }
+        opts.w = opts.h = 0;
         draw();
         refresh();
       });
@@ -79,6 +88,17 @@ export function resizePanel(ws) {
         if (skip !== "h") hInput.value = String(t.height);
       }
 
+      function targetIssue(t) {
+        if (!wInput.validity.valid || !hInput.validity.valid ||
+            ![t.width, t.height].every(n => Number.isInteger(n) && n >= 1 && n <= 20000)) {
+          return "宽和高均须为 1 到 20000 之间的整数";
+        }
+        if (t.width * t.height > HARD_MAX_PIXELS) return "输出不能超过 " + HARD_MAX_PIXELS / 1e6 + " MP";
+        return "";
+      }
+
+      const sameSize = (t, out) => t.width === out.width && t.height === out.height;
+
       function refresh() {
         if (!ws.doc) {
           info.replaceChildren(statRow("提示", "先选一张图片"));
@@ -87,21 +107,28 @@ export function resizePanel(ws) {
         }
         const out = outputSize(ws.state);
         const t = target();
-        const k = t.width / out.width;
+        const issue = targetIssue(t);
+        if (issue) {
+          info.replaceChildren(statRow("尺寸无效", issue));
+          goBtn.disabled = true;
+          return;
+        }
+        const k = opts.h || (!opts.w && out.height > out.width) ? t.height / out.height : t.width / out.width;
         info.replaceChildren(
           statRow("当前", `${out.width} × ${out.height}`),
           statRow("目标", `${t.width} × ${t.height}`),
-          statRow("比例", k === 1 ? "不变" : `${(k * 100).toFixed(1)}%`),
+          statRow("比例", sameSize(t, out) ? "不变" : `${(k * 100).toFixed(1)}%`),
           ...(last ? [statRow("上次", `${last.width} × ${last.height} · ${formatBytes(last.size)}`)] : []),
         );
-        goBtn.disabled = busy || k === 1;
+        goBtn.disabled = busy || sameSize(t, out);
       }
 
       async function run() {
-        if (busy) return;
+        if (busy || !ws.doc) return;
         const t = target();
         const out = outputSize(ws.state);
-        if (!t || (t.width === out.width && t.height === out.height)) {
+        if (!t || targetIssue(t)) { refresh(); return; }
+        if (sameSize(t, out)) {
           ws.toast("尺寸没变，选一个不一样的目标");
           return;
         }
@@ -109,12 +136,14 @@ export function resizePanel(ws) {
         refresh();
         ws.status.show("正在缩放…");
         try {
+          const doc = ws.doc;
+          const { method, format, quality } = opts;
+          const base = stripExt(baseName(doc.file?.name || "image")) || "image";
           const src = currentCanvas(ws);
-          const res = await resizeCanvas(src, t.width, t.height, { method: opts.method });
-          const blob = await encodeCanvas(res.canvas, { format: opts.format, quality: opts.quality });
-          const base = stripExt(baseName(ws.doc.file?.name || "image")) || "image";
-          download(blob, `${base}-${res.width}x${res.height}.${opts.format === "jpeg" ? "jpg" : opts.format}`);
-          last = { width: res.width, height: res.height, size: blob.size };
+          const res = await resizeCanvas(src, t.width, t.height, { method });
+          const blob = await encodeCanvas(res.canvas, { format, quality });
+          download(blob, `${base}-${res.width}x${res.height}.${format === "jpeg" ? "jpg" : format}`);
+          if (doc === ws.doc) last = { width: res.width, height: res.height, size: blob.size };
           ws.status.done(`已导出 ${formatBytes(blob.size)}`);
         } catch (err) {
           ws.status.error(String(err.message || err));
@@ -126,6 +155,7 @@ export function resizePanel(ws) {
 
       const goBtn = primaryBtn("缩放并下载", () => run());
 
+      goBtn.dataset.ownState = "true";
       const onLoad = () => {
         last = null;
         const out = ws.doc ? outputSize(ws.state) : null;
@@ -143,7 +173,7 @@ export function resizePanel(ws) {
 
       return {
         nodes: [
-          group("目标", edgeChips, field("宽", wInput), field("高", hInput), hint("留空就按比例推。宽高都填时以宽为准。")),
+          group("目标", edgeChips, field("宽", wInput), field("高", hInput), hint("按最后编辑的边等比缩放。点「原始」恢复当前图片的输出尺寸。")),
           group("采样", methodSeg, hint(NOTE)),
           group("输出格式", fmtSeg, qualityField),
           group("结果", info, goBtn),
